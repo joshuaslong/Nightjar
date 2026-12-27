@@ -92,13 +92,19 @@ def test_ion_wind_costs_a_small_share_of_thrust(rows):
         assert r.alpha_delta_deg < 0
 
 
-def test_loss_grows_with_voltage_and_interpolates(rows):
+def test_loss_interpolates_within_a_gap_and_clamps_outside(rows):
+    known = [r.loss_fraction for r in rows if r.gap_m == 0.15]
     lo = ion_wind.loss_fraction(rows, 0.15, 80e3)
     hi = ion_wind.loss_fraction(rows, 0.15, 135e3)
-    mid = ion_wind.loss_fraction(rows, 0.15, 107.5e3)
-    assert min(lo, hi) <= mid <= max(lo, hi)
+    assert min(known) <= ion_wind.loss_fraction(rows, 0.15, 107.5e3) <= max(known)
     assert ion_wind.loss_fraction(rows, 0.15, 10e3) == pytest.approx(lo)       # clamped below
     assert ion_wind.loss_fraction(rows, 0.15, 500e3) == pytest.approx(hi)      # and above
+
+
+def test_a_wider_gap_loses_a_smaller_share(rows):
+    by_gap = {g: max(r.loss_fraction for r in rows if r.gap_m == g) for g in {r.gap_m for r in rows}}
+    shares = [by_gap[g] for g in sorted(by_gap)]
+    assert shares == sorted(shares, reverse=True)
 
 
 def test_curve_loses_thrust_but_not_power(rows):

@@ -389,6 +389,10 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
             r = ion_wind.interaction(runs, ion_wind.CHECK_GAP_M, ion_wind.CHECK_VOLTAGE_V, tag=tag)
         except (KeyError, ValueError):
             return (label, "run failed", "-", "-")
+        used = [x for x in runs if x["tag"] == tag and (x["ion"] is None or (
+            x["ion"][0] == ion_wind.CHECK_GAP_M and x["ion"][2] == ion_wind.CHECK_VOLTAGE_V))]
+        if any(x["unsteadiness"] > 0.02 * abs(x["drag_aero"]) for x in used):
+            label += " (did not settle to a steady flow; averaged, not relied on)"
         return (label, f"{r.clean_drag_n_per_m / runs[0]['q']:.4f}",
                 f"{r.drag_delta_n_per_m:+.4f}", f"{r.loss_fraction:.1%}")
     ref = ion_wind.interaction(runs, ion_wind.CHECK_GAP_M, ion_wind.CHECK_VOLTAGE_V)
@@ -414,7 +418,7 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         f"- **Momentum check:** if the thrust simply speeds up a layer of air 100 to 300 mm deep "
         f"and the wing sits inside it, the extra drag would be {est[0]:.3f} to {est[1]:.3f} N/m. "
         f"The simulation gives {ref.drag_delta_n_per_m:.3f} N/m. The layer depth is a guess, so "
-        "this only confirms the size of the effect.\n"
+        "this only shows the simulation is of the expected size, and somewhat above it.\n"
         "- **Published tests:** wind-tunnel work at Politecnico di Milano on a wire-and-airfoil "
         "thruster (Trovato et al., J. Phys. D 58, 2025) found ion thrust nearly constant with "
         "air speed up to 12 m/s and treated collector drag as a separate, additive term, which "
@@ -433,7 +437,8 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         "drift at 100 m/s or more and the ion wind changes the air speed by well under 1 m/s.\n"
         "- **Near the skin:** the field grid is coarser than the boundary layer, so how the ion "
         "force is distributed in the last few millimetres above the skin is interpolated, not "
-        "resolved. The fourth row of the table brackets this.\n"
+        "resolved. The fourth row of the table tries one alternative and sees no change; it does "
+        "not cover every possibility.\n"
         "- **Strip theory:** the 2D result is multiplied by the exposed span. Tips, the fuselage "
         "junction and taper are not modelled.\n"
         "- **Stall:** only cruise angles were simulated. Any effect on maximum lift or stall, "
