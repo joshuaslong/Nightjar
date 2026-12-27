@@ -38,7 +38,8 @@ CHECK_GAP_M, CHECK_VOLTAGE_V = 0.15, 115e3   # case repeated for the sensitivity
 # XFOIL 6.99, NACA 4412, Re 142,000, Ncrit 9, at cl 0.71. Tripped at 5 % chord (upper) and
 # 10 % (lower); free is natural transition. Run by hand; recorded here as a reference.
 XFOIL_CHECK = {"reynolds": 142_000, "cd_tripped": 0.0195, "cd_free": 0.0135}
-CLEAN_FOR = {"main": "main", "nofill": "main", "h2": "main", "fine": "fine", "lm": "lm"}
+CLEAN_FOR = {"main": "main", "nofill": "main", "h2": "main", "fine": "fine", "lm": "lm",
+             "height": "main", "wide": "main"}   # layout variations share the main clean runs
 
 
 def node_force(phi, rho, h, v_ms, collector=None, mobility=ION_MOBILITY):
@@ -130,6 +131,7 @@ class Interaction:
     drag_delta_n_per_m: float    # extra wing drag with the discharge on, at the same lift
     alpha_delta_deg: float       # change in angle of attack needed to hold that lift
     lift_gain_fraction: float    # lift change at fixed angle of attack, as a fraction
+    z_m: float = 0.0             # wire height above the leading-edge line
 
     @property
     def loss_fraction(self) -> float:
@@ -137,12 +139,13 @@ class Interaction:
         return self.drag_delta_n_per_m / self.thrust_n_per_m
 
 
-def interaction(runs, gap_m, voltage_v, cl=CRUISE_CL, tag=BASELINE) -> Interaction:
+def interaction(runs, gap_m, voltage_v, cl=CRUISE_CL, tag=BASELINE, z_m=0.0) -> Interaction:
     def same(r, t):
         return r["tag"] == t
     clean = [r for r in runs if same(r, CLEAN_FOR[tag]) and r["ion"] is None]
     on = [r for r in runs if same(r, tag) and r["ion"] is not None
-          and math.isclose(r["ion"][0], gap_m) and math.isclose(r["ion"][2], voltage_v)]
+          and math.isclose(r["ion"][0], gap_m) and math.isclose(r["ion"][2], voltage_v)
+          and math.isclose(r["ion"][1], z_m, abs_tol=1e-9)]
     if not on:
         raise KeyError(f"no flow runs for a {gap_m * 1000:g} mm gap at {voltage_v / 1e3:g} kV")
     drag_clean = _at_lift(clean, cl, "drag_aero")
@@ -153,13 +156,13 @@ def interaction(runs, gap_m, voltage_v, cl=CRUISE_CL, tag=BASELINE) -> Interacti
     return Interaction(gap_m, voltage_v, _at_lift(on, cl, "body_thrust"), drag_clean,
                        _at_lift(on, cl, "drag_aero") - drag_clean,
                        alpha_on - _alpha_at_lift(clean, cl),
-                       cl / cl_clean_same_alpha - 1.0)
+                       cl / cl_clean_same_alpha - 1.0, z_m)
 
 
 def table(runs, cl=CRUISE_CL, tag=BASELINE) -> list[Interaction]:
-    keys = sorted({(r["ion"][0], r["ion"][2]) for r in runs
+    keys = sorted({(r["ion"][0], r["ion"][2], r["ion"][1]) for r in runs
                    if r["tag"] == tag and r["ion"] is not None})
-    return [interaction(runs, g, v, cl, tag) for g, v in keys]
+    return [interaction(runs, g, v, cl, tag, z) for g, v, z in keys]
 
 
 def loss_fraction(rows: list[Interaction], gap_m: float, voltage_v: float) -> float:

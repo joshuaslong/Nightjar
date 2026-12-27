@@ -244,6 +244,11 @@ def run(case, alpha_deg, v_ms, ion=None, d: Design | None = None, model="kOmegaS
                body_thrust=drag(body), body_up=lift(body),
                unsteadiness=float(np.hypot(*(tail[:, :2] + tail[:, 2:]).std(axis=0))),
                q=0.5 * RHO * v_ms**2 * chord, **info)
+    wall = np.loadtxt(case / "wingWall.dat")
+    res["wall"] = {"x": np.round(wall[:, 0], 6).tolist(), "y": np.round(wall[:, 1], 6).tolist(),
+                   "p": np.round(wall[:, 2] * RHO, 4).tolist(),          # Pa, gauge
+                   "fx": np.round(wall[:, 3] * RHO, 3).tolist(),         # N/m^3 next to the skin
+                   "fy": np.round(wall[:, 4] * RHO, 3).tolist()}
     res["drag_net"] = res["drag_aero"] - res["body_thrust"]
     res["lift_net"] = res["lift_aero"] - res["body_up"]
     if not keep:

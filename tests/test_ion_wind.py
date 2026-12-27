@@ -132,3 +132,11 @@ def test_momentum_estimate_scales_with_thrust():
     one = ion_wind.momentum_estimate(0.5, 12.0, 0.3, 0.2)
     two = ion_wind.momentum_estimate(1.0, 12.0, 0.3, 0.2)
     assert 0 < one < two < 0.3
+
+
+def test_layout_variations_are_stored_and_wider_gaps_lose_less(runs, rows):
+    wide = ion_wind.table(runs, tag="wide")
+    height = ion_wind.table(runs, tag="height")
+    assert len(wide) >= 2 and {r.z_m for r in height} == {-0.03, 0.03}
+    main_150 = max(r.loss_fraction for r in rows if r.gap_m == 0.15)
+    assert all(r.loss_fraction < main_150 for r in wide)

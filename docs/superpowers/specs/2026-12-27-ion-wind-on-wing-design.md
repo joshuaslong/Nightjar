@@ -60,3 +60,24 @@ or hurt the case for ion-only cruise, and by how much?
 One-way coupling; fully turbulent flow with the discharge on and off; 2D
 result times exposed span; steady flow; near-wall force interpolated from a
 field grid coarser than the boundary layer.
+
+## Follow-up: reducing the disturbance
+
+Asked next: how to lay the thruster out so the ion wind adds less drag and
+disturbs the flow less, and whether smooth (laminar) flow survives it.
+
+- Layout: more flow runs with the wire 30 mm above and below the leading-edge
+  line and with gaps of 210 and 270 mm, compared by share of thrust lost, lift
+  change and the rise in peak surface speed.
+- Laminar flow: `quav/laminar.py` marches a laminar boundary layer along each
+  surface (Thwaites plus the e^N envelope) from the simulated wall pressure
+  and the ion force next to the skin, and reports where attached laminar flow
+  ends with the discharge on and off. Checked against XFOIL's laminar
+  separation point and the flat-plate transition Reynolds number.
+- Approaches not taken: a transition turbulence model in the flow solver (it
+  did not settle to a steady flow in the first study), and unsteady
+  simulation of the discharge (no model of corona unsteadiness exists here).
+- Assumed, not modelled: whether unsteadiness in a real corona trips the
+  boundary layer. The report gives the published evidence and says so.
+- Out of scope: insulating skin panels (the field solver has none) and other
+  wing sections (owned by the airframe work).
