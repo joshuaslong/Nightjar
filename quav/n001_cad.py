@@ -3,7 +3,8 @@
 Same conventions as quav.cad: x aft from the nose, y right, z up. Concept-level
 solids only. The fuselage is a solid body with the battery, avionics and camera
 volumes cut out; the wing is three solid panels with the solar cells as thin
-plates on top.
+plates on top. The wing's internal parts (spar, ribs, joiners) from
+quav.n001_structure are drawn as their own parts inside those panels.
 """
 import datetime
 import math
@@ -12,6 +13,7 @@ import cadquery as cq
 from cadquery import Compound, Vector
 
 from . import n001 as N
+from . import n001_structure as S
 from .cad import _fuselage, _panel, _section, layout
 from .drawing import _dim_h, _dim_v, _project
 from .geometry import section_points
@@ -25,6 +27,7 @@ COLOURS = {
     "prop_disc": (0.3, 0.3, 0.3, 0.2), "prop_folded": (0.15, 0.15, 0.15),
     "camera": (0.1, 0.1, 0.1), "battery": (0.9, 0.55, 0.1, 0.6),
     "avionics": (0.2, 0.6, 0.9, 0.6), "skid": (0.3, 0.3, 0.3), "launch_hook": (0.8, 0.2, 0.1),
+    "wing_spar": (0.13, 0.14, 0.16), "wing_ribs": (0.80, 0.66, 0.42), "wing_joiners": (0.20, 0.55, 0.50),
 }
 
 
@@ -71,6 +74,72 @@ def _cells(c: N.Concept, lay) -> tuple[cq.Shape, cq.Shape]:
         box = box.translate(Vector(x_mid, cell.y_m * 1000, z_mid))
         (centre if cell.panel == "centre" else tip).append(box)
     return Compound.makeCompound(centre), _tilt(Compound.makeCompound(tip), lay, joint)
+
+
+def _slab(d, lay, frac: float, y0: float, y1: float, half_x0: float, half_x1: float,
+          z_of) -> cq.Shape:
+    """A strip running along the span at a chord fraction. z_of(y_mm) gives its (bottom, top)
+    relative to the chord line; half_x is half its width along the chord at each end."""
+    wires = []
+    for y, hx in ((y0, half_x0), (y1, half_x1)):
+        chord = N.chord_at(d, y / 1000) * 1000
+        x = lay["wing_qc_x"] + (frac - 0.25) * chord
+        lo, hi = z_of(y)
+        z = lay["wing_z"]
+        wires.append(cq.Wire.makePolygon([Vector(x - hx, y, z + lo), Vector(x + hx, y, z + lo),
+                                          Vector(x + hx, y, z + hi), Vector(x - hx, y, z + hi)], close=True))
+    return cq.Solid.makeLoft(wires, ruled=True)
+
+
+def _rib(d, lay, y: float) -> cq.Shape:
+    """A rib: the wing section a little smaller than the skin, one rib thickness along the span."""
+    k, t = S.RIB_SCALE, S.RIB_THICKNESS_M * 1000
+    wires = []
+    for yy in (y, y + t):
+        chord = N.chord_at(d, yy / 1000) * 1000
+        wires.append(_section(d.wing_section, k * chord, lay["wing_qc_x"] - 0.25 * chord + 0.5 * (1 - k) * chord,
+                              yy, lay["wing_z"]))
+    return cq.Solid.makeLoft(wires)
+
+
+def structure(c: N.Concept, lay) -> dict:
+    """The wing's internal parts from quav.n001_structure, both halves: spar caps and webs,
+    ribs, and the joiners at the two panel joints."""
+    d = c.design
+    w = S.wing_structure(c)
+    joint, half = N.joint_y_m(d) * 1000, d.span_m * 500
+    skin = S.SKIN_THICKNESS_M * 1000
+    cap_t = lambda y: S._interp(w["caps"], y / 1000) * 1000
+
+    def faces(frac):       # inside faces of the skins at a chord fraction, relative to the chord line
+        up, lo = S.surfaces(d.wing_section, frac)
+        return lambda y: (lo * N.chord_at(d, y / 1000) * 1000 + skin, up * N.chord_at(d, y / 1000) * 1000 - skin)
+
+    inner = faces(S.SPAR_FRAC)
+    top = lambda y: (inner(y)[1] - cap_t(y), inner(y)[1])
+    bottom = lambda y: (inner(y)[0], inner(y)[0] + cap_t(y))
+    web = lambda y: (inner(y)[0] + cap_t(y), inner(y)[1] - cap_t(y))
+    cw, ww = S.CAP_WIDTH_M * 500, S.WEB_THICKNESS_M * 500
+    spar_c = [_slab(d, lay, S.SPAR_FRAC, 0.0, joint, hx, hx, z) for z, hx in ((top, cw), (bottom, cw), (web, ww))]
+    spar_t = [_slab(d, lay, S.SPAR_FRAC, joint, half, hx, hx, z) for z, hx in ((top, cw), (bottom, cw), (web, ww))]
+    rw = S.REAR_WEB_THICKNESS_M * 500
+    spar_t.append(_slab(d, lay, N.HINGE_FRAC, joint, half, rw, rw, faces(N.HINGE_FRAC)))
+    ribs_c = [_rib(d, lay, y * 1000) for y, panel, _ in w["ribs"] if panel == "centre"]
+    ribs_t = [_rib(d, lay, y * 1000) for y, panel, _ in w["ribs"] if panel == "tip"]
+    j = w["joiner"]
+    jl, jw, jd = j["length_m"] * 500, j["width_m"] * 1000, j["depth_m"] * 1000
+    mid = lambda y: 0.5 * (web(y)[0] + web(y)[1])
+    bar = lambda y0, y1: _slab(d, lay, S.SPAR_FRAC, y0, y1, jw / 2, jw / 2,
+                               lambda y: (mid(joint) - jd / 2, mid(joint) + jd / 2)
+                               ).translate(Vector(ww + jw / 2, 0, 0))      # beside the web, behind it
+    join_c, join_t = bar(joint - jl, joint), _tilt(bar(joint, joint + jl), lay, joint)
+    both = lambda flat, tilted: Compound.makeCompound(
+        [x for sh in flat for x in (sh, sh.mirror("XZ"))]
+        + [x for sh in tilted for x in (_tilt(sh, lay, joint), _tilt(sh, lay, joint).mirror("XZ"))])
+    centre_rib = _rib(d, lay, -S.RIB_THICKNESS_M * 500)
+    return {"wing_spar": both(spar_c, spar_t),
+            "wing_ribs": Compound.makeCompound([centre_rib, both(ribs_c, ribs_t)]),
+            "wing_joiners": Compound.makeCompound([join_c, join_c.mirror("XZ"), join_t, join_t.mirror("XZ")])}
 
 
 def _folded_blades(d, r: float) -> cq.Shape:
@@ -133,6 +202,7 @@ def build(c: N.Concept) -> cq.Assembly:
     if "release_ms" in c.launch:       # bungee-launched: open hook for the ring, ahead of the balance point
         hook_x = c.balance["cg_x_m"] * 1000 - N.HOOK_AHEAD_OF_CG_M * 1000
         parts["launch_hook"] = cq.Solid.makeBox(30, 6, 22, Vector(hook_x - 15, -3, -r - 14))
+    parts.update(structure(c, lay))
     asm = cq.Assembly(name=ROOT)
     for name, shape in parts.items():
         asm.add(cq.Workplane("XY").newObject([shape]), name=name, color=cq.Color(*COLOURS[name]))

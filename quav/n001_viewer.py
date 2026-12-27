@@ -19,6 +19,7 @@ import sys
 
 from . import n001 as N
 from . import n001_cad
+from . import n001_structure as S
 
 TEMPLATE = pathlib.Path(__file__).parent / "viewer" / "n001_viewer.html"
 INLINE_MARK = "<!--MODEL-->"
@@ -29,6 +30,8 @@ UNIT_MM = 0.1             # vertices are stored as whole tenths of a millimetre
 # What the person can switch on and off: (id, label, note, CAD parts, shown at first)
 GROUPS = [
     ("wing", "Wing", "three panels, tips raised {dihedral:g} degrees", ("wing_centre", "wing_tip_right", "wing_tip_left"), True),
+    ("spar", "Wing spar and joiners", "inside the wing: carbon caps, webs and the two joiners", ("wing_spar", "wing_joiners"), True),
+    ("ribs", "Wing ribs", "inside the wing: {ribs} ribs", ("wing_ribs",), True),
     ("solar", "Solar cells", "{cells} cut strips on the upper surface", ("solar_cells",), True),
     ("body", "Body", "pod, tail boom and landing skids", ("fuselage", "skid"), True),
     ("camera", "Camera", "{camera}, shown lowered", ("camera",), True),
@@ -39,7 +42,7 @@ GROUPS = [
     ("battery", "Battery", "{battery_cells} cells inside the pod", ("battery",), True),
     ("avionics", "Avionics", "autopilot and radios, inside the nose", ("avionics",), True),
 ]
-SEE_THROUGH = ("fuselage",)   # made see-through by the page's "see inside" switch
+SEE_THROUGH = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left")   # by the page's "see inside" switch
 
 
 def mesh(shape) -> dict:
@@ -93,7 +96,20 @@ def facts(c: N.Concept) -> list:
         launch = [("Launch", "thrown by hand"), ("Throw", f"{c.launch['throw_ms']:.0f} m/s")]
     payload = [("Camera", f"{N.CAMERA_NAME}, {N.CAMERA_KG * 1000:.0f} g"),
                ("Camera size", f"{N.CAMERA_WIDTH_M * 1000:.0f} x {N.CAMERA_HEIGHT_M * 1000:.0f} mm")]
-    return [("Size", sizes), ("Flight", flight), ("Power", power), ("Launch", launch), ("Payload", payload)]
+    w = S.wing_structure(c)
+    j = w["joiner"]
+    wing = [("Sized for", f"{w['limit_g']:g} g, with a safety factor of {w['safety_factor']:g}"),
+            ("Spar caps", f"carbon, {S.CAP_WIDTH_M * 1000:.0f} mm wide, {w['caps'][0][1] * 1000:.2f} mm thick at the "
+                          f"centre, {w['caps'][-1][1] * 1000:.2f} mm at the tip"),
+            ("Joiners", f"carbon bar {j['width_m'] * 1000:.0f} x {j['depth_m'] * 1000:.0f} mm, "
+                        f"{j['length_m'] * 1000:.0f} mm long, {j['kg_each'] * 1000:.0f} g each"),
+            ("Ribs", f"{1 + 2 * len(w['ribs'])}, {S.RIB_THICKNESS_M * 1000:.0f} mm thick"),
+            ("Tip rise in level flight", f"{w['tip_deflection_1g_m'] * 1000:.0f} mm"),
+            ("Wing weight from its parts", f"{w['wing_kg']:.2f} kg; the weight list still uses "
+                                           f"the assumed {w['assumed_wing_kg']:.2f} kg"),
+            ("Status", "first estimate from beam theory, not checked by a structures engineer")]
+    return [("Size", sizes), ("Flight", flight), ("Power", power), ("Launch", launch), ("Payload", payload),
+            ("Wing structure", wing)]
 
 
 def dimensions(c: N.Concept, meshes: dict) -> list:
@@ -130,6 +146,11 @@ def labels(c: N.Concept, meshes: dict) -> list:
            {"at": [c.balance["battery_x_m"] * 1000, 0, 0], "text": "Battery", "group": "battery"},
            {"at": [st["nose_end"] * 1000 + 60, 0, 12], "text": "Avionics", "group": "avionics"},
            {"at": [c.balance["cg_x_m"] * 1000, 0, 0], "text": "Balance point", "group": None, "mark": "cg"}]
+    if "wing_joiners" in meshes:
+        b = _box(meshes, ("wing_joiners",))
+        out.append({"at": [sum(b["x"]) / 2, N.joint_y_m(c.design) * 1000, b["z"][0]], "text": "Wing joiner", "group": "spar"})
+        s = _box(meshes, ("wing_spar",))
+        out.append({"at": [s["x"][0], 0.5 * N.joint_y_m(c.design) * 1000, s["z"][0]], "text": "Main spar", "group": "spar"})
     if "launch_hook" in meshes:
         b = _box(meshes, ("launch_hook",))
         out.append({"at": [sum(b["x"]) / 2, 0, b["z"][0]], "text": "Bungee hook", "group": "hook"})
@@ -143,7 +164,8 @@ def model(c: N.Concept, asm=None) -> dict:
     names = n001_cad.part_names(asm)
     fill = dict(dihedral=N.TIP_DIHEDRAL_DEG, cells=len(c.cells), camera=N.CAMERA_NAME,
                 prop_mm=d.prop_dia_m * 1000, hook_mm=N.HOOK_AHEAD_OF_CG_M * 1000,
-                battery_cells=N.SERIES * N.PARALLEL)
+                battery_cells=N.SERIES * N.PARALLEL,
+                ribs=1 + 2 * len(S.rib_stations(d)))
     groups = [{"id": gid, "label": label, "note": note.format(**fill), "on": on,
                "parts": [p for p in parts if p in names]}
               for gid, label, note, parts, on in GROUPS if any(p in names for p in parts)]

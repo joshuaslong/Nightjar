@@ -26,7 +26,7 @@ def test_every_cad_part_is_in_the_view_and_can_be_switched(c, m):
     assert set(m["parts"]) == set(n001_cad.part_names(asm))
     switched = [p for g in m["groups"] for p in g["parts"]]
     assert sorted(switched) == sorted(m["parts"])
-    for g in ("wing", "solar", "body", "camera", "tail", "prop", "hook"):
+    for g in ("wing", "spar", "ribs", "solar", "body", "camera", "tail", "prop", "hook"):
         assert g in {x["id"] for x in m["groups"]}
 
 
@@ -62,6 +62,16 @@ def test_figures_are_the_design_model_figures(c, m):
     assert rows["All-up weight"] == f"{c.mass_kg:.2f} kg"
     assert sum(g["kg"] for g in m["masses"]) == pytest.approx(c.mass_kg, abs=1e-3)
     assert "Unarmed" in m["note"]
+
+
+def test_wing_structure_is_shown_as_an_estimate_beside_the_assumed_weight(c, m):
+    from quav import n001_structure as S
+    w = S.wing_structure(c)
+    rows = {r["label"]: r["value"] for s in m["facts"] if s["title"] == "Wing structure" for r in s["rows"]}
+    assert rows["Wing weight from its parts"].startswith(f"{w['wing_kg']:.2f} kg")
+    assert f"{w['assumed_wing_kg']:.2f} kg" in rows["Wing weight from its parts"]
+    assert "not checked" in rows["Status"]
+    assert all(m["parts"][p]["see_through"] for p in ("wing_centre", "wing_tip_right", "wing_tip_left"))
 
 
 def test_hand_launch_variant_has_no_hook(c):
