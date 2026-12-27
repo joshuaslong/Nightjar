@@ -70,6 +70,21 @@ Three changes, each switchable so the first pass can still be reproduced
 - **More cells.** Hinge moved to 78 % of chord, shorter ailerons, cells from
   7 % of chord. A strip on the aileron itself is allowed where it fits; none does.
 
+## Third pass (same day, at Joshua's request)
+
+Hand launch dropped. Still switchable: `n001.second_pass()` reproduces the
+hand-launched aircraft (`LAUNCH_METHOD="hand"`).
+
+- **Launch.** Three ways compared in a point-mass model: a bungee with the
+  aircraft held by hand (drops to the ground, because a person cannot hold
+  enough pull), a ground bungee with a 1.5 m cradle and foot release (chosen),
+  and a 2.4 m rail (heavier kit, smaller speed margin, works on any ground).
+- **Motor.** Sized by the torque for a steady 2 m/s climb in place of the
+  launch torque. Checked for the climb after release and for a missed landing
+  with the air brakes in and out (`n001.climb_out`).
+- **Kit.** Rubber sized from an assumed latex stress; cradle, release, stake
+  and line weights are estimates.
+
 ## Left to the builder
 
 Structure, spar and joiner design; the camera lift mechanism; tracker and

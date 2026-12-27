@@ -24,7 +24,7 @@ COLOURS = {
     "tail": (0.92, 0.92, 0.94), "solar_cells": (0.08, 0.12, 0.35),
     "prop_disc": (0.3, 0.3, 0.3, 0.2), "prop_folded": (0.15, 0.15, 0.15),
     "camera": (0.1, 0.1, 0.1), "battery": (0.9, 0.55, 0.1, 0.6),
-    "avionics": (0.2, 0.6, 0.9, 0.6), "skid": (0.3, 0.3, 0.3),
+    "avionics": (0.2, 0.6, 0.9, 0.6), "skid": (0.3, 0.3, 0.3), "launch_hook": (0.8, 0.2, 0.1),
 }
 
 
@@ -130,6 +130,9 @@ def build(c: N.Concept) -> cq.Assembly:
         "avionics": avionics,
         "skid": skid,
     }
+    if N.LAUNCH_METHOD != "hand":      # open hook for the bungee ring, ahead of the balance point
+        hook_x = c.balance["cg_x_m"] * 1000 - N.HOOK_AHEAD_OF_CG_M * 1000
+        parts["launch_hook"] = cq.Solid.makeBox(30, 6, 22, Vector(hook_x - 15, -3, -r - 14))
     asm = cq.Assembly(name=ROOT)
     for name, shape in parts.items():
         asm.add(cq.Workplane("XY").newObject([shape]), name=name, color=cq.Color(*COLOURS[name]))
@@ -150,7 +153,7 @@ VIEWS = {   # name: (view normal toward the viewer, page-right direction, centre
     "Side view": ((0, -1, 0), (1, 0, 0), 480, 1650),
 }
 OUTLINE = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left", "tail", "prop_disc",
-           "prop_folded", "camera", "skid")
+           "prop_folded", "camera", "skid", "launch_hook")
 INSIDE = ("battery", "avionics")
 
 

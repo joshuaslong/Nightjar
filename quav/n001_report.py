@@ -47,10 +47,11 @@ def _column(c: N.Concept) -> list:
             f"{d['midwinter'].endurance_h:.1f} h", f"{N.dark_hours(c):.1f} h",
             f"{n['heights'][120.0]['cruise_dba']:.0f} dBA", f"{n['heights'][120.0]['glide_db']:.0f} dB",
             f"{g['min_per_200m']:.1f} min", f"{c.motor_peak_w:.0f} W",
-            f"{c.masses['Propulsion']['motor'] * 1000:.0f} g"]
+            f"{c.masses['Propulsion']['motor'] * 1000:.0f} g",
+            "bungee and cradle" if "release_ms" in c.launch else "hand"]
 
 
-def headline_table(c: N.Concept, study: P.Aircraft, first: N.Concept) -> str:
+def headline_table(c: N.Concept, study: P.Aircraft, first: N.Concept, second: N.Concept) -> str:
     sd = {s: P.best_day(study, s) for s in P.SEASONS}
     sn = P.ground_noise(study, 120.0)
     labels = ["All-up weight", "Wingspan", "Wing area", "Battery", "Solar cells, share of wing",
@@ -58,7 +59,7 @@ def headline_table(c: N.Concept, study: P.Aircraft, first: N.Concept) -> str:
               "Total electrical draw in cruise", "Midsummer clear day", "Equinox clear day",
               "Midwinter clear day", "In the dark, battery alone",
               "Propeller noise below, cruise at 120 m", "Gliding noise below at 120 m",
-              "Silent glide per 200 m of height", "Motor power for the hand launch", "Motor weight"]
+              "Silent glide per 200 m of height", "Motor full power", "Motor weight", "Launch"]
     theirs = [f"{study.mass_kg:.1f} kg ({study.mass_kg * P.LB_PER_KG:.1f} lb)", f"{study.span_m:.2f} m",
               f"{study.wing_area_m2:.2f} m2", f"{study.battery_wh:.0f} Wh",
               f"{study.solar_area_m2 / study.wing_area_m2:.0%}", f"{sd['midsummer'].peak_w:.0f} W",
@@ -67,11 +68,11 @@ def headline_table(c: N.Concept, study: P.Aircraft, first: N.Concept) -> str:
               f"{sd['midwinter'].endurance_h:.1f} h", f"{study.battery_hours:.1f} h",
               f"{sn['prop_dba']:.0f} dBA", f"{sn['airframe_db']:.0f} dB",
               f"{200 / study.glide_sink_ms / 60:.1f} min", "not sized",
-              f"{study.masses['motor'] * 1000:.0f} g"]
+              f"{study.masses['motor'] * 1000:.0f} g", "hand, not checked"]
     one = _column(first)
     one[7] = "60% assumed"
-    return _table(["", "Sizing study", "First pass", "Second pass (this design)"],
-                  list(zip(labels, theirs, one, _column(c))))
+    return _table(["", "Sizing study", "First pass", "Second pass", "Third pass (this design)"],
+                  list(zip(labels, theirs, one, _column(second), _column(c))))
 
 
 STEPS = [
@@ -93,10 +94,11 @@ def steps_table(c: N.Concept) -> str:
                 f"{a.load_w:.0f}", f"{d['midsummer'].endurance_h:.1f}", f"{d['midwinter'].endurance_h:.1f}",
                 f"{N.noise(v)['heights'][120.0]['cruise_dba']:.1f}", f"{v.motor_peak_w:.0f}")
     rows = [row(label, N.variant(**{**N.FIRST_PASS, **change})) for label, change in STEPS]
-    rows.append(row("**Second pass: all three**", c))
+    rows.append(row("Second pass: all three", N.second_pass()))
+    rows.append(row("**Third pass: bungee launch, motor sized for the climb**", c))
     return _table(["Change from the first pass", "Weight (kg)", "Span (m)", "Cell strips", "Cruise drag (N)",
                    "Draw (W)", "Midsummer (h)", "Midwinter (h)", "Propeller noise at 120 m (dBA)",
-                   "Launch motor (W)"], rows)
+                   "Motor full power (W)"], rows)
 
 
 def drive_table(c: N.Concept) -> str:
@@ -108,9 +110,9 @@ def drive_table(c: N.Concept) -> str:
     return _table(["Stage", "Efficiency in cruise", "Basis"], rows)
 
 
-def launch_compare(c: N.Concept, first: N.Concept) -> str:
+def launch_compare(second: N.Concept, first: N.Concept) -> str:
     rows = []
-    for label, v in (("First pass", first), ("Second pass", c)):
+    for label, v in (("First pass", first), ("Second pass", second)):
         drops = [max(0.0, -N.launch(v.design, v.mass_kg, v.motor_peak_w, v0=t)["lowest_m"]) for t in THROWS_MS]
         rows.append((label, f"{v.mass_kg:.1f} kg", f"{v.motor_peak_w:.0f} W",
                      f"{N.launch_torque_nm(v.design, v.motor_peak_w):.1f} N m",
@@ -172,7 +174,7 @@ def noise_table(c: N.Concept) -> str:
     rows = [(f"{h:.0f} m ({h * P.FT_PER_M:.0f} ft)", f"{v['cruise_dba']:.0f}", f"{v['glide_db']:.0f}",
              f"{v['climb_dba']:.0f}") for h, v in n["heights"].items()]
     return _table(["Height above the listener", "Cruise, propeller (dBA)", "Gliding, propeller folded (dB)",
-                   "Full power, as at launch (dBA)"], rows)
+                   "Full power, climbing (dBA)"], rows)
 
 
 def prop_table(c: N.Concept) -> str:
@@ -187,7 +189,72 @@ def prop_table(c: N.Concept) -> str:
                      f"{dr['total']:.0%}", f"{v.mass_kg:.2f}", f"{d['midsummer'].endurance_h:.1f}",
                      "" if ok else "folded blades reach the camera"))
     return _table(["Propeller diameter", "Cruise rpm", "Noise below at 120 m (dBA)", "Motor (g)",
-                   "Launch power (W)", "Battery to thrust", "Aircraft (kg)", "Midsummer (h)", "Note"], rows)
+                   "Full power (W)", "Battery to thrust", "Aircraft (kg)", "Midsummer (h)", "Note"], rows)
+
+
+def before_after_table(c: N.Concept, second: N.Concept) -> str:
+    def col(v):
+        d, n = N.days(v), N.noise(v)["heights"][120.0]
+        return [f"{v.mass_kg:.2f} kg", f"{v.design.span_m:.2f} m",
+                f"{v.masses['Propulsion']['motor'] * 1000:.0f} g", f"{v.motor_peak_w:.0f} W",
+                f"{v.aircraft.load_w:.0f} W", f"{d['midsummer'].endurance_h:.1f} h",
+                f"{d['equinox'].endurance_h:.1f} h", f"{d['midwinter'].endurance_h:.1f} h",
+                f"{N.dark_hours(v):.1f} h", f"{n['cruise_dba']:.0f} dBA", f"{n['climb_dba']:.0f} dBA",
+                f"{n['glide_db']:.0f} dB"]
+    labels = ["All-up weight", "Wingspan", "Motor weight", "Motor full power", "Draw in cruise",
+              "Midsummer clear day", "Equinox clear day", "Midwinter clear day", "In the dark",
+              "Propeller noise below at 120 m, cruise", "Propeller noise below at 120 m, full power",
+              "Gliding noise below at 120 m"]
+    return _table(["", "Second pass, hand launch", "Third pass, bungee launch"],
+                  list(zip(labels, col(second), col(c))))
+
+
+def options_table(c: N.Concept) -> str:
+    d, m = c.design, c.mass_kg
+    held = N.bungee_launch(d, m, pull_n=N.HAND_HOLD_N, ramp_m=0.0)
+    rail = N.rail_launch(d, m, c.motor_peak_w)
+    kit, b = N.bungee_kit(), c.launch
+    rows = [("Bungee, aircraft held overhead by hand", "about 1.5 kg", f"{kit['lane_m']:.0f} m lane, one stake",
+             f"{held['release_ms']:.0f} m/s, but drops {-held['lowest_m']:.1f} m first, from a {N.LAUNCH_HEIGHT_M:g} m hold",
+             f"**Does not work.** A person can hold back about {N.HAND_HOLD_N:.0f} N (assumed), which is "
+             f"{N.HAND_HOLD_N / (m * G):.1f} times the weight: too slow off the mark"),
+            ("**Bungee with a short cradle and foot release (chosen)**", f"{kit['kg']:.1f} kg",
+             f"{kit['lane_m']:.0f} m lane, ground that holds a stake",
+             f"{b['release_ms']:.0f} m/s, {b['margin']:.0%} above the stall",
+             "Light; the rubber keeps pulling after the cradle, so the margin is large. Needs open ground"),
+            (f"Rail, {N.RAIL['length_m']:g} m", f"about {N.RAIL['kg']:.0f} kg (assumed)",
+             f"{N.RAIL['length_m']:g} m of any ground, folds to {N.RAIL['packed_m']:g} m",
+             f"{rail['exit_ms']:.0f} m/s, {rail['margin']:.0%} above the stall, {rail['g']:.1f} g",
+             "Works on rock, roofs and vehicles and repeats exactly. Heavy; all the speed must come "
+             "in the rail's length, so the margin is small unless the rail is longer or harsher")]
+    return _table(["Option", "Kit weight", "Space", "Speed when it lets go", "Verdict"], rows)
+
+
+def bungee_table(c: N.Concept) -> str:
+    d, m = c.design, c.mass_kg
+    cases = [("As designed", c.launch),
+             ("Rubber 20 % weak (old or cold)", N.bungee_launch(d, m, pull_n=0.8 * N.BUNGEE_PULL_N)),
+             ("Aircraft 10 % heavier", N.bungee_launch(d, 1.1 * m)),
+             ("Cradle half as long", N.bungee_launch(d, m, ramp_m=0.5 * N.BUNGEE_RAMP_M))]
+    rows = [(label, f"{r['ramp_exit_ms']:.1f} m/s", f"{r['release_ms']:.1f} m/s", f"{r['margin']:.0%}",
+             f"{max(0.0, -r['lowest_m']):.1f} m", f"{r['height_m']:.1f} m", f"{r['peak_g']:.1f} g") for label, r in cases]
+    return _table(["Case", "Speed leaving the cradle", "Speed when the line drops off",
+                   "Margin over the 10 m/s stall", "Height lost after the cradle",
+                   "Height gained by then", "Peak load"], rows)
+
+
+def kit_table() -> str:
+    kit = N.bungee_kit()
+    rows = [(name, _kg(kg)) for name, kg in kit["parts"].items()] + [("**Total**", f"**{kit['kg']:.1f}**")]
+    return _table(["Item", "kg"], rows)
+
+
+def climb_table(c: N.Concept) -> str:
+    rows = [(label, f"{r['speed_ms']:.0f} m/s", f"{r['thrust_n']:.1f} N", f"{r['drag_n']:.1f} N",
+             f"{r['climb_ms']:.1f} m/s", f"{r['obstacle_m']:.0f} m", f"{r['electrical_w']:.0f} W")
+            for label, r in N.climb_out(c).items()]
+    return _table(["Case", "Speed", "Thrust", "Drag", "Climb rate",
+                   f"Ground covered to clear {N.OBSTACLE_M:.0f} m", "Battery power"], rows)
 
 
 def launch_table(c: N.Concept) -> str:
@@ -213,8 +280,8 @@ def transport_table(c: N.Concept) -> str:
 
 
 SENSITIVITIES = [
-    ("Second pass as designed", {}),
-    ("Bungee or rail launch only: motor sized for the climb, not the throw", dict(LAUNCH_MAX_DROP_M=99.0)),
+    ("Third pass as designed", {}),
+    ("Motor sized to climb at 3 m/s instead of 2", dict(CLIMB_MS=3.0)),
     ("Best-case blades and controller (blade lift-to-drag 30, controller 96 %)",
      dict(BLADE_LIFT_TO_DRAG=30.0, ESC_EFFICIENCY=0.96)),
     ("No growth allowance", dict(MARGIN_FRACTION=0.0)),
@@ -269,9 +336,14 @@ def report(c: N.Concept | None = None, drawing: str = "n001_three_view.svg",
     wires = N.strings(c.cells)
     pack = N.battery_pack_dims()
     sd = P.best_day(study, "midsummer")
-    climb_w = (N.CLIMB_MS * c.mass_kg * G + a.drag_n * a.cruise_ms) / N.CLIMB_EFFICIENCY
-    first = N.first_pass()
-    fd = N.days(first)
+    first, second = N.first_pass(), N.second_pass()
+    sdays = N.days(second)
+    kit, b = N.bungee_kit(), c.launch
+    climbs = N.climb_out(c)
+    go = climbs["missed landing, air brakes still out"]
+    n2 = N.noise(second)["heights"][120.0]
+    n3 = n["heights"][120.0]
+    climb_min_120 = 120.0 / N.CLIMB_MS / 60.0
     dr = N.cruise_drive(c)
     on_ailerons = sum(1 for cell in c.cells if cell.x_frac >= N.HINGE_FRAC)
     aileron_chord = (1 - N.HINGE_FRAC) * N.chord_at(d, N.aileron_start_y_m(d))
@@ -282,7 +354,7 @@ def report(c: N.Concept | None = None, drawing: str = "n001_three_view.svg",
     joint = N.joint_y_m(d)
     ail_len = d.span_m / 2 - N.aileron_start_y_m(d)
     case_len = max(t[1] for t in N.transport(c))
-    return f"""# N-001: concept design of the solar observation aircraft, second pass
+    return f"""# N-001: concept design of the solar observation aircraft, third pass
 
 Date: 2026-12-27. Model: `quav/n001.py`, 3D model and drawing from `quav/n001_cad.py`, this report
 from `quav/n001_report.py`. Every figure is model output at sea-level density under a clear sky at
@@ -295,10 +367,29 @@ a camera.
 
 **N-001 comes out at {a.mass_kg:.1f} kg and {a.span_m:.1f} m span and flies {days['midsummer'].endurance_h:.0f} hours on a clear midsummer
 day and {days['midwinter'].endurance_h:.0f} in midwinter.** The sizing study, which worked in shares of weight, said {study.mass_kg:.1f} kg,
-{study.span_m:.1f} m and {sd.endurance_h:.0f} hours. It still flies sunrise to sunset in summer and is still quiet. It should
-still launch by hand, but that is the least certain part and it carries a bungee hook as a fallback.
+{study.span_m:.1f} m and {sd.endurance_h:.0f} hours. It still flies sunrise to sunset in summer and is still quiet. **It no
+longer launches by hand: it leaves a {N.BUNGEE_RAMP_M:g} m cradle on a ground bungee, at {b['release_ms']:.0f} m/s, {b['margin']:.0%} above
+its stall speed.** The launch kit weighs {kit['kg']:.1f} kg and needs a {kit['lane_m']:.0f} m lane.
 
-This is the second pass. The first pass listed real parts and found three gaps from the study:
+### Third pass: bungee launch and a smaller motor
+
+Dropping the hand launch lets the motor be sized for the climb. Against the second pass:
+
+{before_after_table(c, second)}
+
+- **Weight:** {second.mass_kg - c.mass_kg:.2f} kg lighter. The motor is {(second.masses['Propulsion']['motor'] - c.masses['Propulsion']['motor']) * 1000:.0f} g lighter and the wing shrinks with it.
+- **Endurance:** {days['midsummer'].endurance_h - sdays['midsummer'].endurance_h:+.1f} h in midsummer and {days['midwinter'].endurance_h - sdays['midwinter'].endurance_h:+.1f} h in midwinter. A small gain: the motor was
+  never a large share of the weight.
+- **Noise:** unchanged in cruise. At full power it is {n2['climb_dba'] - n3['climb_dba']:.0f} dB quieter, because full power is now
+  {c.motor_peak_w:.0f} W and not {second.motor_peak_w:.0f} W.
+- **Launch:** certain where it was the least certain part of the design. The cost is {kit['kg']:.1f} kg of
+  kit, a few minutes to set up, and open ground.
+- **Climb:** {N.CLIMB_MS:g} m/s at full power, and {go['climb_ms']:.1f} m/s from a missed landing even with the air brakes
+  still out. See "Climb and a missed landing".
+
+### How it got here
+
+The first pass listed real parts and found three gaps from the study:
 fewer solar cells fit than assumed, the parts weigh more, and the camera alone draws the power
 the study allowed for camera and video link. The second pass made the three changes asked for:
 
@@ -313,16 +404,18 @@ the study allowed for camera and video link. The second pass made the three chan
    they are at most {aileron_chord * 1000:.0f} mm wide and a strip is {N.CELL_STRIP_M * 1000:.0f} mm. The gain came from moving the hinge
    back, shortening the ailerons and starting the cells nearer the nose of the wing.
 
-**Net: the camera is now safe, endurance is unchanged within a few minutes, the aircraft is
-{a.mass_kg - first.mass_kg:.2f} kg heavier, and the hand launch is a little harder.**
+**Net of the second pass: the camera is safe, endurance was unchanged within a few minutes, the
+aircraft was {second.mass_kg - first.mass_kg:.2f} kg heavier, and the hand launch was a little harder.** The third pass took
+the hand launch away.
 
-{headline_table(c, study, first)}
+{headline_table(c, study, first, second)}
 
 ### What each change did
 
 {steps_table(c)}
 
-Each row applies one change to the first pass and lets the wing regrow to hold the 10 m/s stall.
+Each of the first rows applies one change to the first pass and lets the wing regrow to hold the
+10 m/s stall. The last row is the second pass with the bungee launch.
 
 ## Layout
 
@@ -393,7 +486,7 @@ raised tips and banking in turns are not counted.
   {bat['wh_per_kg']:.0f} Wh/kg for the pack; the study assumed 250.
 - **Voltage:** {bat['empty_v']:.0f} to {bat['full_v']:.1f} V, {bat['nominal_v']:.1f} V nominal. This matches the camera's 24 V input
   range (10 to 30 V with the maker's external regulator).
-- **Current:** {cruise_a:.1f} A in cruise, {full_a:.0f} A at full power for the launch, against {bat['max_a']:.0f} A the
+- **Current:** {cruise_a:.1f} A in cruise, {full_a:.0f} A at full power, against {bat['max_a']:.0f} A the
   cells are rated for. These are high-energy cells and like the gentle cruise load.
 - **Shape:** the cells lie along the fuselage in {pack['layers']} layers of {pack['per_layer']}, a brick
   {pack['width_m'] * 1000:.0f} mm wide, {pack['height_m'] * 1000:.0f} mm high and {pack['length_m'] * 1000:.0f} mm long. It sits low in the pod under the
@@ -420,10 +513,10 @@ find published.
   along the nose, where their tips end {N.BLADE_CLEARANCE_M * 1000:.0f} mm short of the camera wherever the propeller
   happens to stop (blade tips at {st['folded_blade_tip'] * 1000:.0f} mm from the nose, camera centre at {st['camera'] * 1000:.0f} mm). NJ-1's drag study put
   a stopped but unfolded propeller at about the drag of the whole aircraft, which is why it folds.
-- **Motor:** a direct-drive outrunner of about {c.masses['Propulsion']['motor'] * 1000:.0f} g, giving {c.motor_peak_w:.0f} W and
-  {N.launch_torque_nm(d, c.motor_peak_w):.1f} N m for the few seconds of a hand launch. A steady climb at {N.CLIMB_MS:g} m/s needs {climb_w:.0f} W and
-  cruise needs {a.propulsion_w:.0f} W. Its weight is scaled from the {N.MOTOR_REF_NAME} (128 g, 0.84 N m
-  for three minutes) by the torque the launch needs; no specific motor of this size is chosen yet.
+- **Motor:** a direct-drive outrunner of about {c.masses['Propulsion']['motor'] * 1000:.0f} g, sized for a steady {N.CLIMB_MS:g} m/s climb:
+  {c.motor_peak_w:.0f} W from the battery at full power. Cruise needs {a.propulsion_w:.0f} W. Its weight is scaled from the
+  {N.MOTOR_REF_NAME} (128 g, 0.84 N m for three minutes) by the torque the climb needs; no specific
+  motor is chosen yet. The second pass's hand-launch motor was {second.masses['Propulsion']['motor'] * 1000:.0f} g and {second.motor_peak_w:.0f} W.
 - **Gliding:** with the propeller folded the aircraft sinks at {g['sink_ms']:.2f} m/s at {a.cruise_ms:.0f} m/s, a glide
   ratio of {g['ratio']:.0f}, which is {g['min_per_200m']:.1f} minutes of silent flight for every 200 m of height.
 
@@ -473,27 +566,76 @@ The battery is placed so that the centre of gravity sits at {bal['cg_frac']:.0%}
 {bal['neutral_point_frac']:.0%}). The battery ends up between {bal['battery_span_m'][0] * 1000:.0f} and {bal['battery_span_m'][1] * 1000:.0f} mm from the
 nose, inside the pod, behind the camera and under the wing. {"The layout balances without ballast." if bal['battery_fits'] else "**The battery does not fit there; the layout needs rework.**"}
 
-## Hand launch
+## Launch: bungee or rail
 
-The model throws the aircraft at 10 degrees upward with the wing held just short of the stall and
-the motor at full power, in still air.
+A 7 kg aircraft with a small motor cannot be thrown, so something on the ground has to bring it
+to flying speed. Three ways were compared:
 
-{launch_table(c)}
+{options_table(c)}
 
-Static thrust is {c.launch['static_thrust_n']:.0f} N, {c.launch['thrust_to_weight']:.0%} of the weight. **This is the least certain part of the
-design.** A running throw of 7 m/s for a {a.mass_kg:.1f} kg aircraft is my assumption, the thrust
-comes from simple propeller theory, and the answer swings from fine to a crash within 1 m/s of
-throw speed. The AeroVironment Puma 3 AE is hand-launched at 7.1 kg, so the weight is not
-outside what people do, but N-001 should carry a bungee hook from the start, and a head
-wind of a few m/s makes the throw easy.
+**Chosen: the ground bungee with a short cradle.** It is the lightest kit, and it gives the
+largest speed margin because the rubber goes on pulling for {N.BUNGEE_STRETCH_M - N.BUNGEE_RAMP_M:.1f} m after the aircraft has left
+the cradle. A rail is the fallback for sites with no open lane or no ground to stake; the same
+hook position would serve a rail carriage.
 
-**Easier or harder than the first pass? A little harder.**
+### How the launch goes
 
-{launch_compare(c, first)}
+The aircraft sits on the cradle at {N.BUNGEE_ANGLE_DEG:g} degrees with the propeller folded and the motor off. A ring
+on the line sits on an open hook under the pod, ahead of the balance point. A foot pedal lets it
+go. The line falls off the hook when it goes slack, and the motor starts then.
 
-The motor is sized so that a 7 m/s throw loses the same half metre in both passes, so the
-difference shows up as power: the heavier aircraft needs {c.motor_peak_w - first.motor_peak_w:.0f} W more. The thrower also
-has {a.mass_kg - first.mass_kg:.2f} kg more to accelerate, which the model does not count.
+{bungee_table(c)}
+
+- **Speed margin:** the line drops off at {b['release_ms']:.1f} m/s, {b['margin']:.0%} above the {N.STALL_MS:g} m/s stall and above the
+  {a.cruise_ms:.0f} m/s cruise. The aircraft is then {b['height_m']:.1f} m above where it started and carries enough spare
+  speed to trade for about {(b['release_ms'] ** 2 - a.cruise_ms ** 2) / (2 * G):.0f} m of height before the motor has done anything.
+- **It leaves the cradle at {b['ramp_exit_ms']:.1f} m/s, just under the stall,** but the rubber is still pulling at more
+  than three times its weight, and the model shows no height lost.
+- **Load:** {b['peak_g']:.1f} g along the fuselage for under a second. The hook mount, the battery restraint and
+  the camera lift must be designed for it; {N.LAUNCH_HOOK_KG * 1000:.0f} g is allowed for the hook. The camera's own limit for
+  this is not published and must be asked of the maker.
+- Still air is assumed. Launch into the wind; a tail wind eats the margin one for one.
+
+### The kit a small crew carries
+
+{kit_table()}
+
+- **Rubber:** {N.BUNGEE_RUBBER_M:g} m of latex tube with about {kit['rubber_area_mm2']:.0f} mm2 of rubber in its wall (for example 20 mm outside,
+  12 mm bore), stretched to three times its length for a {N.BUNGEE_PULL_N:.0f} N pull. Then {N.BUNGEE_LINE_M:g} m of line.
+- **Size:** the cradle folds to two 0.75 m halves; everything else goes in a small bag. It all
+  fits in the aircraft's case.
+- **Setup, two people, about five minutes:** drive the stake, lay the rubber and line down wind,
+  stand the cradle {kit['lane_m']:.0f} m from the stake, peg the foot release, put the aircraft on, walk the line
+  back and hook on. One person can do it more slowly.
+- **Site:** a clear lane {kit['lane_m']:.0f} m long into the wind, clear ahead for the climb, and ground that
+  holds a stake against {N.BUNGEE_PULL_N:.0f} N (a vehicle tow point also works).
+- **Safety:** nobody stands in line with the rubber, in front or behind. A weak-link and a safety
+  pin in the release are needed and are not designed here.
+
+The rubber's stiffness, the cradle weight and the kit weights are my estimates, not products.
+
+## Climb and a missed landing
+
+The motor gives its rated torque at any speed, so thrust is about the same from launch to cruise.
+
+{climb_table(c)}
+
+- **After launch** it climbs at {climbs['cruise speed']['climb_ms']:.1f} m/s and reaches 120 m in about {climb_min_120:.0f} minute. The reference
+  motor's full-power rating is for three minutes, so one climb to about {N.CLIMB_MS * 180:.0f} m is inside it; higher
+  needs a pause or a gentler climb. The continuous rating of a motor this size is not yet known.
+- **A missed landing is safe on this model.** At the {land['approach_ms']:.0f} m/s approach speed it climbs at
+  {climbs['missed landing, air brakes in']['climb_ms']:.1f} m/s clean, and still {go['climb_ms']:.1f} m/s if the air brakes stay out. The propeller takes about a
+  second to unfold and spin up, so the decision height should allow for it.
+- **What was given up:** the hand-launch motor could climb at about twice this rate. In sinking
+  air stronger than {N.CLIMB_MS:g} m/s, or with ice or a fouled propeller, this motor cannot hold height.
+  Sizing for 3 m/s is in the table under "What could still buy hours".
+
+### What the hand launch looked like (second pass, for the record)
+
+{launch_compare(second, first)}
+
+Thrown at 7 m/s the second pass lost half a metre; at 6 m/s it hit the ground. That swing is why
+the hand launch was dropped.
 
 ## Landing
 
@@ -544,15 +686,14 @@ A quiet rural night is about 25 dBA and a quiet suburb by day about 40 dBA. The 
 come from a general-aviation formula used far below its range: read them as plus or minus 10 dB.
 Motor and speed-controller whine are not included and may be the loudest thing on an aircraft
 this size. In cruise N-001 is the same as the study's aircraft to within 1 dB. At full power it is
-about 20 dB louder, but that is the launch, at the operator's own position.
+about {n3['climb_dba'] - n3['cruise_dba']:.0f} dB louder than in cruise, for the minute or so of the climb; with the hand-launch motor it was {n2['climb_dba'] - n2['cruise_dba']:.0f} dB.
+The bungee launch itself is silent apart from the rubber.
 
 ## What could still buy hours
 
 {sensitivity_table()}
 
-- **Launching from a bungee or rail only** lets the motor be sized for the climb. It is the
-  one change here that makes the aircraft lighter and the launch more certain at once, at the
-  price of carrying a bungee.
+- **A stronger climb** costs little: a motor for 3 m/s is about {(N.variant(CLIMB_MS=3.0).masses['Propulsion']['motor'] - c.masses['Propulsion']['motor']) * 1000:.0f} g heavier and endurance barely moves.
 - **Better blades and controller** is the most a direct drive can plausibly give. A geared
   drive could do better but adds weight and gear whine, and is not modelled.
 - **The growth allowance** is not a saving to plan on. It is there because first weight estimates
@@ -572,7 +713,8 @@ earlier studies found ion thrust no quieter than gliding.
 
 ## Assumptions to check, most important first
 
-1. **Hand launch:** 7 m/s throw, {c.launch['static_thrust_n']:.0f} N static thrust from a {c.motor_peak_w:.0f} W motor.
+1. **Bungee launch:** a {N.BUNGEE_PULL_N:.0f} N pull from rubber of assumed stiffness, a point-mass model in still
+   air, and a {b['peak_g']:.1f} g load the camera and cells must accept. Kit weights are estimates.
 2. **Motor and propeller:** motor weight and losses scaled from one real motor to a size not
    yet chosen; blade lift to drag of {N.BLADE_LIFT_TO_DRAG:g}; controller {N.ESC_EFFICIENCY:.0%}. Together {dr['total']:.0%} battery to thrust.
 3. **Solar: {P.SOLAR_EFFICIENCY:.0%} of sunlight to the battery bus**, {P.SOLAR_KG_PER_M2:g} kg per m2 for encapsulated cells, and
@@ -590,7 +732,7 @@ earlier studies found ion thrust no quieter than gliding.
 1. Fit a strip of cut cells to one NJ-1 wing panel and measure output and drag in flight.
 2. Run the motor and a {d.prop_dia_m / 0.0254:.0f} in folding propeller on a thrust stand: static thrust, cruise
    efficiency, and how loud it really is.
-3. Throw a {a.mass_kg:.1f} kg dummy with a speed gun to find the real launch speed.
+3. Bungee-launch a {a.mass_kg:.1f} kg dummy glider off the cradle with a speed gun, before the real aircraft.
 4. Raise both ailerons on NJ-1 and measure the glide ratio.
 
 ## Sources

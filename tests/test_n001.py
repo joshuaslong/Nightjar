@@ -70,13 +70,43 @@ def test_battery_is_thirty_real_cells_within_their_current_rating(c):
     assert pack["width_m"] < N.POD_WIDTH_M - 0.02 and pack["height_m"] < N.POD_DEPTH_M / 2
 
 
-def test_hand_launch_closes_at_the_assumed_throw_and_fails_on_a_weak_one(c):
+def test_hand_launch_of_the_second_pass_closes_at_the_assumed_throw_and_fails_on_a_weak_one():
+    c = N.second_pass()
     assert c.launch["reached"] and c.launch["lowest_m"] >= -N.LAUNCH_MAX_DROP_M
     weak = N.launch(c.design, c.mass_kg, c.motor_peak_w, v0=5.0)
     strong = N.launch(c.design, c.mass_kg, c.motor_peak_w, v0=9.0)
     assert weak["lowest_m"] < -N.LAUNCH_HEIGHT_M < c.launch["lowest_m"] <= strong["lowest_m"]
-    climb = (c.motor_peak_w * N.CLIMB_EFFICIENCY - c.aircraft.drag_n * c.aircraft.cruise_ms) / (c.mass_kg * G)
-    assert climb >= N.CLIMB_MS
+
+
+def test_bungee_launch_leaves_with_a_wide_speed_margin_and_loses_no_height(c):
+    b = c.launch
+    assert b["release_ms"] > 1.3 * N.STALL_MS and b["lowest_m"] >= -1e-9 and b["height_m"] > 0
+    assert b["peak_g"] < 5.0
+    weak = N.bungee_launch(c.design, c.mass_kg, pull_n=0.8 * N.BUNGEE_PULL_N)
+    assert 1.2 * N.STALL_MS < weak["release_ms"] < b["release_ms"]
+    # energy check: the aircraft cannot leave with more than the rubber stored
+    assert 0.5 * c.mass_kg * b["release_ms"] ** 2 < N.bungee_kit()["energy_j"]
+
+
+def test_bungee_held_by_hand_drops_to_the_ground_and_the_rail_has_the_smaller_margin(c):
+    held = N.bungee_launch(c.design, c.mass_kg, pull_n=N.HAND_HOLD_N, ramp_m=0.0)
+    assert held["lowest_m"] < -1.5
+    rail = N.rail_launch(c.design, c.mass_kg, c.motor_peak_w)
+    assert rail["margin"] < c.launch["margin"]
+    kit = N.bungee_kit()
+    assert kit["kg"] == pytest.approx(sum(kit["parts"].values())) and kit["kg"] < N.RAIL["kg"]
+
+
+def test_motor_is_sized_for_the_climb_and_recovers_from_a_missed_landing(c):
+    a = c.aircraft
+    climbs = N.climb_out(c)
+    assert climbs["cruise speed"]["climb_ms"] == pytest.approx(N.CLIMB_MS, abs=0.02)
+    assert climbs["cruise speed"]["electrical_w"] == pytest.approx(c.motor_peak_w, rel=0.01)
+    assert climbs["missed landing, air brakes still out"]["climb_ms"] > 0.8
+    assert climbs["missed landing, air brakes in"]["climb_ms"] > 1.5
+    thrust = N.thrust_at_torque_n(c.design, a.cruise_ms, c.masses["Propulsion"]["motor"])
+    assert thrust == pytest.approx(N.climb_thrust_n(c.mass_kg, a.drag_n, a.cruise_ms), rel=0.01)
+    assert N.variant(CLIMB_MS=3.0).masses["Propulsion"]["motor"] > c.masses["Propulsion"]["motor"]
 
 
 def test_thrust_inversion_matches_the_propeller_power_model():
@@ -125,11 +155,12 @@ def test_drive_chain_multiplies_out_and_reproduces_the_reference_motor(c):
     assert N.MOTOR_REF_PEAK_NM == pytest.approx(0.84, abs=0.01)
 
 
-def test_motor_is_sized_by_launch_torque(c):
+def test_hand_launch_motor_is_sized_by_launch_torque():
+    c = N.second_pass()
     torque = N.launch_torque_nm(c.design, c.motor_peak_w)
     motor = c.masses["Propulsion"]["motor"]
     assert motor == pytest.approx(N.MOTOR_REF_KG * torque / N.MOTOR_REF_PEAK_NM)
-    small = N.variant(PROP_DIA_PER_SPAN=0.5 / c.design.span_m)
+    small = N.variant(LAUNCH_METHOD="hand", PROP_DIA_PER_SPAN=0.5 / c.design.span_m)
     assert small.masses["Propulsion"]["motor"] < motor
 
 
@@ -139,8 +170,13 @@ def test_first_pass_is_reproduced_and_the_second_pass_is_set_beside_it(c):
     assert len(first.cells) == 84 and first.motor_peak_w == 540.0
     assert N.days(first)["midsummer"].endurance_h == pytest.approx(14.0, abs=0.05)
     assert N.FIXED_CRUISE_EFFICIENCY is None and N.POD_DEPTH_M == 0.18
-    assert len(c.cells) > len(first.cells)
-    assert c.mass_kg > first.mass_kg and c.motor_peak_w >= first.motor_peak_w
+    second = N.second_pass()
+    assert second.mass_kg == pytest.approx(6.98, abs=0.01) and second.motor_peak_w == 570.0
+    assert len(second.cells) > len(first.cells) and second.mass_kg > first.mass_kg
+    assert c.mass_kg < second.mass_kg and c.motor_peak_w < second.motor_peak_w
+    assert c.masses["Propulsion"]["motor"] < second.masses["Propulsion"]["motor"]
+    assert N.days(c)["midsummer"].endurance_h >= N.days(second)["midsummer"].endurance_h
+    assert N.LAUNCH_METHOD == "bungee"
 
 
 def test_drag_table_sums_to_the_cruise_drag_and_glide_is_better_than_twenty(c):

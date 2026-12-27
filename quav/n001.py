@@ -117,6 +117,24 @@ MOTOR_KG_PER_KW_PEAK = 0.30    # first-pass motor weight rule, used only with th
 ESC_KG = 0.04
 PROP_KG = 0.09                 # two folding blades, hub and spinner
 DRIVE_EFFICIENCY = 0.85        # battery to shaft at full power: controller and motor; assumed
+LAUNCH_METHOD = "bungee"       # "hand" reproduces the first two passes
+# Ground bungee: a rubber cord staked to the ground, a line, and a ring on the aircraft's hook.
+BUNGEE_PULL_N = 250.0          # pull at full stretch; chosen for the release speed
+HAND_HOLD_N = 150.0            # most a person can hold back with an aircraft overhead; assumed
+BUNGEE_START_HEIGHT_M = 0.3    # the aircraft starts at the low end of the cradle
+BUNGEE_ANGLE_DEG = 15.0        # cradle angle
+BUNGEE_RAMP_M = 1.5            # folding cradle that carries the aircraft until the wing can
+BUNGEE_STRETCH_M = 8.0         # how far the launcher walks back from the slack position
+BUNGEE_RUBBER_M = 4.0          # relaxed rubber, so it works at three times its length
+BUNGEE_LINE_M = 15.0           # non-stretch line between rubber and aircraft
+LATEX_STRESS_PA = 1.25e6       # latex tube at 200 % stretch; assumed
+LATEX_DENSITY = 930.0
+BUNGEE_OTHER_KG = {"folding cradle, 1.5 m in two halves": 1.60, "foot release and its peg": 0.40,
+                   "stake and mallet": 0.60, "line, ring and flag": 0.12, "reel and bag": 0.35}
+LAUNCH_HOOK_KG = 0.02          # tow hook on the belly ahead of the balance point
+HOOK_AHEAD_OF_CG_M = 0.08      # keeps the pull from pitching the nose up; assumed
+RAIL = {"length_m": 2.4, "packed_m": 1.25, "kg": 8.0, "setup_min": 5.0}   # typical small rubber-
+                               # powered rail for a 7 kg aircraft; assumed, not a chosen product
 LAUNCH_SPEED_MS = 7.0          # speed a person gives a 6 kg aircraft from a running throw; assumed
 LAUNCH_ANGLE_DEG = 10.0
 LAUNCH_HEIGHT_M = 2.0
@@ -319,6 +337,70 @@ def launch(d: Design, mass_kg: float, motor_w: float, v0: float = LAUNCH_SPEED_M
             "static_thrust_n": static, "thrust_to_weight": static / w, "throw_ms": v0}
 
 
+def bungee_launch(d: Design, mass_kg: float, pull_n: float | None = None,
+                  ramp_m: float | None = None, dt: float = 0.002) -> dict:
+    """Point-mass launch from a ground bungee, motor off and blades folded until the line
+    goes slack. It rides a cradle of ramp_m at BUNGEE_ANGLE_DEG first; the wing is held at
+    LAUNCH_CL until it can carry the weight. Still air."""
+    pull = BUNGEE_PULL_N if pull_n is None else pull_n
+    ramp = BUNGEE_RAMP_M if ramp_m is None else ramp_m
+    run = exit_ms = 0.0
+    s, w = d.wing_area_m2, mass_kg * G
+    k = 1.0 / (math.pi * d.aspect_ratio * LAUNCH_OSWALD)
+    ang = math.radians(BUNGEE_ANGLE_DEG)
+    slack = BUNGEE_RUBBER_M + BUNGEE_LINE_M
+    stake_x = slack + BUNGEE_STRETCH_M
+    x = z = t = lowest = peak = 0.0
+    vx, vz = 0.05 * math.cos(ang), 0.05 * math.sin(ang)
+    while t < 20.0:
+        dx, dz = stake_x - x, -BUNGEE_START_HEIGHT_M - z
+        dist = math.hypot(dx, dz)
+        stretch = dist - slack
+        if stretch <= 0.0:
+            break
+        tension = pull * stretch / BUNGEE_STRETCH_M
+        v = math.hypot(vx, vz)
+        q = 0.5 * RHO * v * v
+        cl = min(LAUNCH_CL, w / (q * s)) if vz >= 0 else LAUNCH_CL
+        lift, dr = q * s * cl, q * s * (LAUNCH_CD0 + k * cl * cl)
+        ux, uz = vx / v, vz / v
+        ax = (tension * dx / dist - dr * ux - lift * uz) / mass_kg
+        az = (tension * dz / dist - dr * uz + lift * ux - w) / mass_kg
+        if run < ramp:                 # carried by the ramp: only motion along it
+            along = ax * math.cos(ang) + az * math.sin(ang)
+            ax, az = along * math.cos(ang), along * math.sin(ang)
+            run += v * dt
+            exit_ms = v
+        peak = max(peak, math.hypot(ax, az + G) / G)
+        vx, vz, x, z, t = vx + ax * dt, vz + az * dt, x + vx * dt, z + vz * dt, t + dt
+        lowest = min(lowest, z)
+    speed = math.hypot(vx, vz)
+    return {"release_ms": speed, "margin": speed / STALL_MS - 1.0, "lowest_m": lowest,
+            "time_s": t, "distance_m": x, "height_m": z, "peak_g": peak, "pull_n": pull, "ramp_exit_ms": exit_ms,
+            "reached": speed >= 1.2 * STALL_MS, "lane_m": stake_x}
+
+
+def bungee_kit() -> dict:
+    """What the crew carries: rubber sized for the pull, line, stake, cradle, release."""
+    area = BUNGEE_PULL_N / LATEX_STRESS_PA
+    rubber = area * BUNGEE_RUBBER_M * LATEX_DENSITY
+    parts = {"latex tube": rubber, **BUNGEE_OTHER_KG}
+    return {"parts": parts, "kg": sum(parts.values()), "rubber_area_mm2": area * 1e6,
+            "lane_m": BUNGEE_RUBBER_M + BUNGEE_LINE_M + BUNGEE_STRETCH_M,
+            "energy_j": 0.5 * BUNGEE_PULL_N * BUNGEE_STRETCH_M}
+
+
+def rail_launch(d: Design, mass_kg: float, motor_w: float) -> dict:
+    """The alternative: a rail that does all the pushing. Leaves the rail at 1.2 times the
+    stall speed, then only the motor helps."""
+    v = 1.2 * STALL_MS
+    ang = math.radians(BUNGEE_ANGLE_DEG)
+    accel = v * v / (2.0 * RAIL["length_m"])
+    fly = launch(d, mass_kg, motor_w, v0=v)
+    return {"exit_ms": v, "margin": v / STALL_MS - 1.0, "g": accel / G,
+            "push_n": mass_kg * (accel + G * math.sin(ang)), "drop_m": max(0.0, -fly["lowest_m"])}
+
+
 def motor_for_launch(d: Design, mass_kg: float, cruise_drag_n: float, v_cruise: float) -> float:
     """Smallest motor (electrical W, in 10 W steps) that both climbs at CLIMB_MS and keeps
     the hand launch within LAUNCH_MAX_DROP_M of the release height."""
@@ -370,10 +452,39 @@ def drive(dia_m: float, thrust_n: float, v_ms: float, motor_mass_kg: float) -> d
             "electrical_w": thrust_n * v_ms / total}
 
 
-def cruise_efficiency(d: Design, drag_n: float, v_ms: float, motor_w: float) -> float:
+def cruise_efficiency(d: Design, drag_n: float, v_ms: float, motor_mass_kg: float) -> float:
     if FIXED_CRUISE_EFFICIENCY is not None:
         return FIXED_CRUISE_EFFICIENCY
-    return drive(d.prop_dia_m, drag_n, v_ms, motor_kg(d, motor_w))["total"]
+    return drive(d.prop_dia_m, drag_n, v_ms, motor_mass_kg)["total"]
+
+
+def climb_thrust_n(mass_kg: float, drag_n: float, v_ms: float) -> float:
+    return drag_n + mass_kg * G * CLIMB_MS / v_ms
+
+
+def size_motor(d: Design, mass_kg: float, drag_n: float, v_ms: float) -> tuple[float, float]:
+    """(full electrical power W, motor kg). Thrown by hand, the motor must do the launch.
+    Off a bungee it only has to climb at CLIMB_MS, and is sized by the torque that takes."""
+    if LAUNCH_METHOD == "hand":
+        w = motor_for_launch(d, mass_kg, drag_n, v_ms)
+        return w, motor_kg(d, w)
+    thrust = climb_thrust_n(mass_kg, drag_n, v_ms)
+    if FIXED_CRUISE_EFFICIENCY is not None:
+        w = thrust * v_ms / CLIMB_EFFICIENCY
+        return w, max(MOTOR_MIN_KG, MOTOR_KG_PER_KW_PEAK * w / 1000.0)
+    torque = drive(d.prop_dia_m, thrust, v_ms, MOTOR_REF_KG)["torque_nm"]   # torque does not depend on the motor
+    kg = max(MOTOR_MIN_KG, MOTOR_REF_KG * torque / MOTOR_REF_PEAK_NM)
+    return drive(d.prop_dia_m, thrust, v_ms, kg)["electrical_w"], kg
+
+
+def thrust_at_torque_n(d: Design, v_ms: float, motor_mass_kg: float) -> float:
+    """Thrust at speed v with the motor at its rated torque (bisection on quav.n001.drive)."""
+    rated = MOTOR_REF_PEAK_NM * motor_mass_kg / MOTOR_REF_KG
+    lo, hi = 0.01, 200.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if drive(d.prop_dia_m, mid, v_ms, motor_mass_kg)["torque_nm"] < rated else (lo, mid)
+    return 0.5 * (lo + hi)
 
 
 # --- Mass ---------------------------------------------------------------------------------------
@@ -385,7 +496,7 @@ def pod_wetted_m2(d: Design) -> float:
                for x0, x1, r0, r1 in zip(xs, xs[1:], rs, rs[1:]) if x0 < end)
 
 
-def mass_parts(d: Design, cells, motor_w: float) -> dict:
+def mass_parts(d: Design, cells, motor_mass_kg: float) -> dict:
     tail = tail_panel_dims(d)
     cell_area = len(cells) * CELL_SPAN_M * CELL_STRIP_M
     boom_m = (1.0 - d.boom_start_frac) * d.fuselage_len_m + 0.10   # 100 mm socketed into the pod
@@ -401,10 +512,12 @@ def mass_parts(d: Design, cells, motor_w: float) -> dict:
                       "wiring harness": HARNESS_KG},
         "Solar array": {"cells, encapsulated": P.SOLAR_KG_PER_M2 * cell_area,
                         "three trackers": 3 * MPPT_KG_EACH},
-        "Propulsion": {"motor": motor_kg(d, motor_w),
+        "Propulsion": {"motor": motor_mass_kg,
                        "speed controller": ESC_KG, "folding propeller and spinner": PROP_KG},
         "Avionics": dict(AVIONICS_PARTS),
     }
+    if LAUNCH_METHOD != "hand":
+        groups["Structure"]["launch hook"] = LAUNCH_HOOK_KG
     subtotal = sum(sum(p.values()) for p in groups.values())
     groups["Growth allowance"] = {"unallocated": MARGIN_FRACTION * subtotal}
     return groups
@@ -451,7 +564,7 @@ def balance(d: Design, groups: dict) -> dict:
         "wing, joiners, cells, trackers": (s["wing"] + s["wing joiners"] + kg["Solar array"]
                                            + 2 * SERVO_KG, wing_x),
         "fuselage pod, skid, harness": (s["fuselage pod"] + s["skid"] + s["wiring harness"]
-                                        + LINKAGE_KG, 0.45 * st["boom_start"]),
+                                        + s.get("launch hook", 0.0) + LINKAGE_KG, 0.45 * st["boom_start"]),
         "tail boom": (s["tail boom"], 0.5 * (st["boom_start"] + st["length"])),
         "tail and its servos": (s["tail"] + 2 * SERVO_KG, st["tail_qc"]),
         "growth allowance": (kg["Growth allowance"], wing_x),
@@ -503,9 +616,9 @@ def concept(tol_kg: float = 1e-4, **design_over) -> Concept:
         d = make_design(area, **design_over)
         v = GLIDE_SPEED_FACTOR * STALL_MS
         drag_n = level_drag_n(d, mass, v)
-        motor_w = motor_for_launch(d, mass, drag_n, v)
+        motor_w, motor_mass = size_motor(d, mass, drag_n, v)
         cells = cell_layout(d)
-        groups = mass_parts(d, cells, motor_w)
+        groups = mass_parts(d, cells, motor_mass)
         new_mass = sum(sum(p.values()) for p in groups.values())
         if new_mass <= mass + tol_kg:
             break
@@ -517,7 +630,7 @@ def concept(tol_kg: float = 1e-4, **design_over) -> Concept:
     d = replace(d, motor_max_w=motor_w)
     bat = battery()
     cell_area = len(cells) * CELL_SPAN_M * CELL_STRIP_M
-    propulsion = drag_n * v / cruise_efficiency(d, drag_n, v, motor_w)
+    propulsion = drag_n * v / cruise_efficiency(d, drag_n, v, motor_mass)
     glide = level_drag_n(d, mass, v, prop_folded=True)
     spec = P.Spec("N-001", d.payload_mass_kg, d.payload_power_w, CAMERA_WIDTH_M,
                   sum(AVIONICS_PARTS.values()), AVIONICS_W, STALL_MS, aspect_ratio=ASPECT_RATIO,
@@ -525,7 +638,8 @@ def concept(tol_kg: float = 1e-4, **design_over) -> Concept:
     flat = {g: sum(p.values()) for g, p in groups.items()}
     a = P.Aircraft(spec, d, mass, flat, area, v, drag_n, glide, propulsion,
                    propulsion + d.payload_power_w + AVIONICS_W, bat["wh"], motor_w, cell_area)
-    return Concept(d, a, groups, cells, motor_w, launch(d, mass, motor_w), balance(d, groups))
+    start = launch(d, mass, motor_w) if LAUNCH_METHOD == "hand" else bungee_launch(d, mass)
+    return Concept(d, a, groups, cells, motor_w, start, balance(d, groups))
 
 
 # --- Performance --------------------------------------------------------------------------------------
@@ -564,7 +678,10 @@ def dark_hours(c: Concept) -> float:
 def noise(c: Concept, heights=(120.0, 300.0)) -> dict:
     a, d = c.aircraft, c.design
     rpm = rpm_for_thrust(d.prop_dia_m, a.drag_n, a.cruise_ms)
-    climb_thrust = thrust_from_shaft_w(d.prop_dia_m, c.motor_peak_w * DRIVE_EFFICIENCY, a.cruise_ms)
+    if "release_ms" in c.launch:      # bungee: full power is the climb
+        climb_thrust = climb_thrust_n(a.mass_kg, a.drag_n, a.cruise_ms)
+    else:
+        climb_thrust = thrust_from_shaft_w(d.prop_dia_m, c.motor_peak_w * DRIVE_EFFICIENCY, a.cruise_ms)
     climb_rpm = rpm_for_thrust(d.prop_dia_m, climb_thrust, a.cruise_ms)
     out = {"cruise_rpm": rpm, "cruise_tip_mach": tip_mach(d.prop_dia_m, rpm, a.cruise_ms),
            "climb_rpm": climb_rpm, "climb_tip_mach": tip_mach(d.prop_dia_m, climb_rpm, a.cruise_ms),
@@ -657,13 +774,39 @@ def variant(**constants) -> Concept:
 # The first pass of this design (pull request 7 as first opened), kept so that the second
 # pass can be set beside it: round 140 mm pod, 60 % drive efficiency assumed with the motor
 # weighed by power, and cells held further from the nose of the wing and the aileron hinge.
-FIRST_PASS = dict(POD_WIDTH_M=0.14, POD_DEPTH_M=0.14, CAMERA_STROKE_M=0.025, SKID_DEPTH_M=0.040,
+FIRST_PASS = dict(LAUNCH_METHOD="hand", POD_WIDTH_M=0.14, POD_DEPTH_M=0.14, CAMERA_STROKE_M=0.025, SKID_DEPTH_M=0.040,
                   SKID_CDA_M2=3.0e-4, FIXED_CRUISE_EFFICIENCY=0.60, CELL_FRONT_FRAC=0.10,
                   HINGE_FRAC=0.75, HINGE_MARGIN_FRAC=0.03, AILERON_SPAN_FRAC=0.55)
 
 
+SECOND_PASS = dict(LAUNCH_METHOD="hand")     # everything else as now, but thrown by hand
+
+
 def first_pass() -> Concept:
     return variant(**FIRST_PASS)
+
+
+def second_pass() -> Concept:
+    return variant(**SECOND_PASS)
+
+
+def climb_out(c: Concept) -> dict:
+    """Climb after the launch and from a missed landing, motor at its rated torque."""
+    a, d = c.aircraft, c.design
+    motor = c.masses["Propulsion"]["motor"]
+    weight = a.mass_kg * G
+    out = {}
+    for label, v, brakes in (("after launch, at the release speed", c.launch.get("release_ms", a.cruise_ms), False),
+                             ("cruise speed", a.cruise_ms, False),
+                             ("missed landing, air brakes in", APPROACH_FACTOR * STALL_MS, False),
+                             ("missed landing, air brakes still out", APPROACH_FACTOR * STALL_MS, True)):
+        thrust = thrust_at_torque_n(d, v, motor)
+        dr = weight / SPOILERON_GLIDE_RATIO if brakes else level_drag_n(d, a.mass_kg, v)
+        climb = (thrust - dr) * v / weight
+        out[label] = {"speed_ms": v, "thrust_n": thrust, "drag_n": dr, "climb_ms": climb,
+                      "electrical_w": drive(d.prop_dia_m, thrust, v, motor)["electrical_w"],
+                      "obstacle_m": OBSTACLE_M * v / climb if climb > 0 else math.inf}
+    return out
 
 
 def cruise_drive(c: Concept) -> dict:
