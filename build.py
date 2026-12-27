@@ -437,10 +437,10 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         "over the span on XFOIL's figures. That matters if the aircraft's drag budget counts on "
         "laminar flow; Reducing the disturbance, below, looks at how likely the discharge is to "
         "destroy it.\n"
-        f"- **Wing section:** every run here is on NACA {WING_SECTION}, the section the field "
-        "solver uses as the collector. If the airframe's wing section differs, the size of the "
-        "effect should carry over (it comes from the ion wind speeding the flow up), but the "
-        "laminar-flow results are specific to this section.\n"
+        f"- **Wing section:** the runs in this section are on NACA {WING_SECTION}, the section "
+        "the study started on. Reducing the disturbance, below, repeats two layouts on the "
+        "airframe's current SD7037 section and finds a slightly smaller loss. The cruise "
+        f"closure above still uses the NACA {WING_SECTION} thrust and loss figures.\n"
         "- **One-way coupling:** the changed airflow does not feed back on the discharge. Ions "
         "drift at 100 m/s or more and the ion wind changes the air speed by well under 1 m/s.\n"
         "- **Near the skin:** the field grid is coarser than the boundary layer, so how the ion "
@@ -454,6 +454,44 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
     return [intro, summary, verdict] + trust, {"effect": effect, "checks": checks}
 
 
+def _sd7037_text(runs, other, found, chord, d):
+    """The airframe's current wing section against the NACA 4412 the study started on."""
+    if not other:
+        return []
+    ref = {g: i for g, z, i, c in found if z == 0.0}
+    pairs = "; ".join(f"{i.loss_fraction:.1%} against {ref[g].loss_fraction:.1%} at {g * 1000:.0f} mm"
+                      for g, i, c in other if g in ref)
+    shift = max(abs(c["upper_end_on"] - c["upper_end_off"]) for g, i, c in other)
+    n_max = max(max(c["upper_n_on"], c["lower_n_on"]) for g, i, c in other)
+    clean = {r["alpha"]: laminar.analyse(r["wall"], chord, "sd7037")["upper"].x_end
+             for r in runs if r["tag"] == "sd7037" and r["ion"] is None}
+    xs = laminar.XFOIL_SEPARATION_SD7037
+    check = ", ".join(f"{clean[a]:.2f} against {xs[a]:.2f} at {a} degrees" for a in xs if a in clean)
+    xf = ion_wind.XFOIL_CHECK_SD7037
+    q_span = runs[0]["q"] * exposed_span_m(d)
+    return [
+        "### On the current wing section (SD7037)",
+        "The airframe's wing section is now SD7037, so the two layouts at the top of the 90 and "
+        "150 mm gaps were rerun with SD7037 as both the collector in the field solution and the "
+        "wing in the flow simulation (the SD7037 rows in the two tables above).",
+        f"- **Drag:** the share of ion thrust lost is a little lower than on NACA 4412: {pairs}.\n"
+        f"- **Smooth flow:** the same answer. The ion wind moves the end of attached laminar "
+        f"flow on the upper surface by at most {shift:.3f} of chord and N stays at or below "
+        f"{n_max:.1f}. The lower surface stays laminar to the trailing edge.\n"
+        f"- **What is at stake:** SD7037 gains more from laminar flow than NACA 4412 does. XFOIL "
+        f"gives a section drag coefficient of {xf['cd_free']:.4f} with natural transition and "
+        f"{xf['cd_tripped']:.4f} with the boundary layer tripped near the nose, at cruise lift "
+        f"and Reynolds number {xf['reynolds']:,.0f}. If the discharge tripped the whole wing, "
+        f"that is about {(xf['cd_tripped'] - xf['cd_free']) * q_span:.2f} N of extra drag. That "
+        "is the worst case, not a prediction.\n"
+        f"- **Method check, weaker here:** on the clean SD7037 the march puts laminar separation "
+        f"at {check} (this model against XFOIL). It separates the layer earlier than XFOIL does, "
+        "by more than on NACA 4412. SD7037's gentle pressure recovery makes the separation point "
+        "sensitive to small errors in the pressure, and the stored coordinates have only 41 "
+        "points a side. The on-against-off difference uses the same pressures both times and is "
+        "the result to rely on; the absolute position is not."]
+
+
 def _disturbance_section(runs, d, v):
     """Which layout disturbs the wing least, and whether smooth (laminar) flow survives."""
     chord = d.mean_chord_m
@@ -461,7 +499,9 @@ def _disturbance_section(runs, d, v):
                ("main", 0.15, 115e3, 0.0), ("height", 0.15, 115e3, 0.03),
                ("height", 0.15, 115e3, -0.03)]
     layouts += sorted({("wide", r["ion"][0], r["ion"][2], 0.0) for r in runs if r["tag"] == "wide"})
-    rows, lam_rows, found = [], [], []
+    layouts += [("sd7037", 0.09, 81e3, 0.0), ("sd7037", 0.15, 115e3, 0.0)]
+    label = {"sd7037": "SD7037"}
+    rows, lam_rows, found, other = [], [], [], []
     for tag, g, volts, z in layouts:
         try:
             i = ion_wind.interaction(runs, g, volts, tag=tag, z_m=z)
@@ -469,12 +509,15 @@ def _disturbance_section(runs, d, v):
         except (KeyError, ValueError):
             continue
         on = next(r for r in runs if r["tag"] == tag and r["ion"] == [g, z, volts])
-        found.append((g, z, i, c))
-        rows.append((f"{g * 1000:.0f}", f"{z * 1000:+.0f}", f"{volts / 1e3:.0f}",
+        if tag == "sd7037":
+            other.append((g, i, c))
+        else:
+            found.append((g, z, i, c))
+        rows.append((label.get(tag, f"NACA {WING_SECTION}"), f"{g * 1000:.0f}", f"{z * 1000:+.0f}", f"{volts / 1e3:.0f}",
                      f"{i.thrust_n_per_m:.3f}", f"{on['power_w_per_m']:.0f}",
                      f"{i.drag_delta_n_per_m:+.4f}", f"{i.loss_fraction:.1%}",
                      f"{i.lift_gain_fraction:+.1%}", f"{c['ue_gain']:+.1%}"))
-        lam_rows.append((f"{g * 1000:.0f}", f"{z * 1000:+.0f}", f"{volts / 1e3:.0f}",
+        lam_rows.append((label.get(tag, f"NACA {WING_SECTION}"), f"{g * 1000:.0f}", f"{z * 1000:+.0f}", f"{volts / 1e3:.0f}",
                          f"{c['footprint']:.0%}",
                          f"{c['upper_end_off']:.3f} / {c['upper_end_on']:.3f}",
                          f"{c['upper_n_off']:.1f} / {c['upper_n_on']:.1f}",
@@ -512,7 +555,8 @@ def _disturbance_section(runs, d, v):
         "Each row is one layout near the top of its voltage range. Wire height is above (+) or "
         "below (-) the leading-edge line. The last column is the rise in peak air speed over "
         "the upper surface, a direct measure of how much the ion wind changes the flow there.",
-        _table(["Gap (mm)", "Wire height (mm)", "kV", "Ion thrust (N/m)", "Discharge power (W/m)",
+        _table(["Section", "Gap (mm)", "Wire height (mm)", "kV", "Ion thrust (N/m)",
+                "Discharge power (W/m)",
                 "Extra wing drag (N/m)", "Share of thrust lost", "Lift gain at fixed angle",
                 "Peak speed rise"], rows),
         f"- **Gap is the lever.** The share of thrust lost falls from {worst.loss_fraction:.1%} "
@@ -540,7 +584,8 @@ def _disturbance_section(runs, d, v):
         "surface and how far instability waves have grown (N; natural transition needs about 9), "
         "discharge off / on, averaged over the 3 and 4 degree runs. The lower surface stays "
         "laminar to the trailing edge in every case.",
-        _table(["Gap (mm)", "Wire height (mm)", "kV", "Chord holding 90 % of near-skin ion force",
+        _table(["Section", "Gap (mm)", "Wire height (mm)", "kV",
+                "Chord holding 90 % of near-skin ion force",
                 "Upper laminar flow ends at (chord), off / on", "Upper N by then, off / on",
                 "Lower N at trailing edge, off / on"], lam_rows),
         f"- **The steady effect is negligible.** The ion wind moves the end of attached laminar "
@@ -559,6 +604,7 @@ def _disturbance_section(runs, d, v):
         f"- **Method check:** on the clean wing the march puts laminar separation at {check} "
         "(this model against XFOIL), and it reproduces the textbook flat-plate transition "
         "Reynolds number of about 2.8 million.",
+        *_sd7037_text(runs, other, found, chord, d),
         "What this cannot answer is whether unsteadiness in the discharge itself trips the flow. "
         "A real positive corona is not perfectly steady (current pulses, streamers near "
         "breakdown, wire vibration), and none of that is in a steady model. Published "

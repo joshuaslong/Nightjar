@@ -16,9 +16,8 @@ import numpy as np
 
 from quav.design import Design
 from quav.ion_wind import cell_force
-from quav.shapes import airfoil, naca4
 from quav.sizing import RHO
-from quav.wing_thruster import WING_SECTION, simulate_wing
+from quav.wing_thruster import WING_SECTION, section_mask, section_surfaces, simulate_wing
 
 HERE = pathlib.Path(__file__).resolve().parent
 NU = 1.5e-5          # kinematic viscosity of air, m^2/s
@@ -30,13 +29,13 @@ ENV = {**os.environ, "LD_LIBRARY_PATH": str(HERE), "FOAM_SIGFPE": "false",
 HEADER = "FoamFile{version 2.0;format ascii;class %s;object %s;}\n"
 
 
-def mesh(path, chord, gap, refine=1.0):
+def mesh(path, chord, gap, refine=1.0, section=WING_SECTION):
     """Write a gmsh mesh: quad boundary layer on the wing, fine cells from the wire to the wake."""
     import gmsh
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
     geo, fld = gmsh.model.geo, gmsh.model.mesh.field
-    upper, lower = naca4(WING_SECTION, 120)
+    upper, lower = section_surfaces(section, 120)
 
     def point(p):
         return geo.addPoint(p[0] * chord, p[1] * chord, 0, 0.001)
@@ -186,7 +185,8 @@ def cells(case):
 
 
 def run(case, alpha_deg, v_ms, ion=None, d: Design | None = None, model="kOmegaSST",
-        refine=1.0, fill=True, field_h=0.003, iters=1000, keep=False) -> dict:
+        refine=1.0, fill=True, field_h=0.003, iters=1000, keep=False,
+        section=WING_SECTION) -> dict:
     """One flow run. ion = (gap_m, z_m, voltage_v) switches the discharge on.
 
     Returns wind-axis forces per metre of span. drag_aero and lift_aero are the
@@ -198,7 +198,7 @@ def run(case, alpha_deg, v_ms, ion=None, d: Design | None = None, model="kOmegaS
     case = pathlib.Path(case)
     case.mkdir(parents=True, exist_ok=True)
     chord = d.mean_chord_m
-    mesh(case / "m.msh", chord, ion[0] if ion else 0.15, refine)
+    mesh(case / "m.msh", chord, ion[0] if ion else 0.15, refine, section)
     setup(case, alpha_deg, v_ms, model, ion is not None, iters=iters)
     if _shell("gmshToFoam m.msh", case, "log.mesh"):
         raise RuntimeError(f"gmshToFoam failed, see {case / 'log.mesh'}")
@@ -210,11 +210,11 @@ def run(case, alpha_deg, v_ms, ion=None, d: Design | None = None, model="kOmegaS
     info, body = {}, np.zeros(2)
     if ion is not None:
         gap, z, volts = ion
-        wing = simulate_wing(d, gap, z, volts, v_ms, h=field_h)
+        wing = simulate_wing(d, gap, z, volts, v_ms, h=field_h, section=section)
         if not wing.usable:
             raise RuntimeError(f"field solution for {ion} is not usable")
         f, info = cell_force(wing.field, v_ms, centres, volumes, DEPTH,
-                             airfoil(WING_SECTION, chord, 0.0, 0.0) if fill else None)
+                             section_mask(section, chord) if fill else None)
         body = (f * volumes[:, None]).sum(axis=0) / DEPTH
         rows = "\n".join(f"({a:.7g} {b:.7g} 0)" for a, b in f / RHO)
         _write(case / "0" / "ionForce", "volVectorField",
@@ -238,7 +238,7 @@ def run(case, alpha_deg, v_ms, ion=None, d: Design | None = None, model="kOmegaS
     def lift(f):
         return float(f[1] * math.cos(a) - f[0] * math.sin(a))
     res = dict(alpha=alpha_deg, v=v_ms, ion=list(ion) if ion else None, model=model, refine=refine,
-               fill=fill, field_h=field_h, cells=int(len(volumes)), samples=int(len(log)),
+               fill=fill, field_h=field_h, section=section, cells=int(len(volumes)), samples=int(len(log)),
                drag_aero=drag(pressure + viscous), lift_aero=lift(pressure + viscous),
                drag_pressure=drag(pressure), drag_friction=drag(viscous),
                body_thrust=drag(body), body_up=lift(body),

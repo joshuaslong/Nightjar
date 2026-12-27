@@ -81,3 +81,20 @@ disturbs the flow less, and whether smooth (laminar) flow survives it.
   boundary layer. The report gives the published evidence and says so.
 - Out of scope: insulating skin panels (the field solver has none) and other
   wing sections (owned by the airframe work).
+
+## Round three: the current wing section
+
+Asked for as part of continued ion research, once the airframe work moved the
+wing to SD7037.
+
+- The field solver, the mesh and the laminar march take a section name.
+  Sections without a NACA four-digit code are built from the coordinate
+  table in `quav.geometry`.
+- Eight more flow runs on SD7037 (clean at four angles, discharge on at two
+  layouts) give the share of thrust lost and where laminar flow ends, on and
+  off. They are reported in their own subsection and kept out of the gap
+  trend, which stays a like-for-like NACA 4412 comparison.
+- Checked against XFOIL on the same section. The laminar separation point
+  agrees less well than on NACA 4412, and the report says so.
+- Not done: the cruise closure still uses the NACA 4412 loss figures. Moving
+  it to SD7037 needs the full gap and voltage table rerun on that section.

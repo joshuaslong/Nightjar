@@ -38,8 +38,10 @@ CHECK_GAP_M, CHECK_VOLTAGE_V = 0.15, 115e3   # case repeated for the sensitivity
 # XFOIL 6.99, NACA 4412, Re 142,000, Ncrit 9, at cl 0.71. Tripped at 5 % chord (upper) and
 # 10 % (lower); free is natural transition. Run by hand; recorded here as a reference.
 XFOIL_CHECK = {"reynolds": 142_000, "cd_tripped": 0.0195, "cd_free": 0.0135}
+# The same for SD7037, at cl 0.71.
+XFOIL_CHECK_SD7037 = {"reynolds": 142_000, "cd_tripped": 0.0181, "cd_free": 0.0117}
 CLEAN_FOR = {"main": "main", "nofill": "main", "h2": "main", "fine": "fine", "lm": "lm",
-             "height": "main", "wide": "main"}   # layout variations share the main clean runs
+             "height": "main", "wide": "main", "sd7037": "sd7037"}   # layout variations share the main clean runs
 
 
 def node_force(phi, rho, h, v_ms, collector=None, mobility=ION_MOBILITY):

@@ -103,3 +103,9 @@ def test_disturbance_section_reports_layouts_and_smooth_flow(study):
     assert "Reducing the disturbance" in text and "Smooth flow" in text
     assert "Gap is the lever" in text
     assert "not a model result" in text          # the literature-based judgement is labelled
+
+
+def test_current_wing_section_is_reported(study):
+    text = (study[0] / "wing_ion_report.md").read_text()
+    assert "On the current wing section (SD7037)" in text
+    assert "the worst case, not a prediction" in text

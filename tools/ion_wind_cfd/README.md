@@ -27,5 +27,5 @@ along its skin, with the discharge on and off.
     sh tools/ion_wind_cfd/build.sh of
     python tools/ion_wind_cfd/study.py
 
-About 50 runs of two to four minutes each, four at a time. `study.py` lists
+About 60 runs of two to four minutes each, four at a time. `study.py` lists
 the cases; finished runs are cached under `out/ion_wind_cfd`.

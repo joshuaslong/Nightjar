@@ -66,3 +66,24 @@ def test_footprint_of_a_clean_run_is_zero(runs):
 def test_compare_refuses_a_case_without_wall_data(runs):
     with pytest.raises(KeyError):
         laminar.compare(runs, CHORD, 0.15, 42e3)
+
+
+def test_sd7037_runs_give_the_same_picture(runs):
+    from quav.wing_thruster import section_surfaces
+    upper, lower = section_surfaces("sd7037", 80)
+    thickness = max(u[1] - l[1] for u, l in zip(upper, lower))
+    assert thickness == pytest.approx(0.092, abs=0.004)
+    for gap, kv in ((0.09, 81e3), (0.15, 115e3)):
+        i = ion_wind.interaction(runs, gap, kv, tag="sd7037")
+        base = ion_wind.interaction(runs, gap, kv)
+        assert 0.02 < i.loss_fraction < base.loss_fraction
+        c = laminar.compare(runs, CHORD, gap, kv, tag="sd7037")
+        assert abs(c["upper_end_on"] - c["upper_end_off"]) < 0.01
+        assert c["upper_why"] == "separation" and c["lower_why"] == "trailing edge"
+
+
+def test_sd7037_separation_is_within_reach_of_xfoil_but_earlier(runs):
+    for alpha, x_ref in laminar.XFOIL_SEPARATION_SD7037.items():
+        r = next(r for r in runs if r["tag"] == "sd7037" and r["ion"] is None and r["alpha"] == alpha)
+        x = laminar.analyse(r["wall"], CHORD, "sd7037")["upper"].x_end
+        assert x_ref - 0.16 < x <= x_ref + 0.02       # documented as the weaker check
