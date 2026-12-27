@@ -382,8 +382,11 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         f"**With the ion wind included, ion-only cruise {state(cruise_wind)}**; without it, it "
         f"{state(cruise)}. **Within 80 kV it {state(capped_wind)}**; without it, it "
         f"{state(capped)}. The propeller aircraft manages about {prop.endurance_min:.0f} minutes "
-        f"at {prop.cruise_power_w:.0f} W. So the ion wind hurts the case slightly and does not "
-        "change the conclusion.")
+        f"at {prop.cruise_power_w:.0f} W. "
+        + ("So the ion wind hurts the case slightly and does not change either verdict."
+           if (cruise_wind.closes, capped_wind.closes) == (cruise.closes, capped.closes) else
+           "So the ion wind is a small loss, but the margin was smaller still: it changes a "
+           "verdict above from closing to not closing."))
 
     def check(tag, label):
         try:
@@ -431,9 +434,13 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         "- **Laminar flow:** both flow states are fully turbulent. If the real clean wing kept "
         "laminar flow over part of its surface and the discharge destroyed it, the penalty "
         f"would be larger, by up to {(xf['cd_tripped'] - xf['cd_free']) * runs[0]['q'] * span:.2f} N "
-        "over the span on XFOIL's figures. The aircraft's drag budget (zero-lift drag "
-        "coefficient 0.022) does not rely on laminar flow, so this is a risk to a better-than-"
-        "budget wing, not to the numbers above.\n"
+        "over the span on XFOIL's figures. That matters if the aircraft's drag budget counts on "
+        "laminar flow; Reducing the disturbance, below, looks at how likely the discharge is to "
+        "destroy it.\n"
+        f"- **Wing section:** every run here is on NACA {WING_SECTION}, the section the field "
+        "solver uses as the collector. If the airframe's wing section differs, the size of the "
+        "effect should carry over (it comes from the ion wind speeding the flow up), but the "
+        "laminar-flow results are specific to this section.\n"
         "- **One-way coupling:** the changed airflow does not feed back on the discharge. Ions "
         "drift at 100 m/s or more and the ion wind changes the air speed by well under 1 m/s.\n"
         "- **Near the skin:** the field grid is coarser than the boundary layer, so how the ion "
