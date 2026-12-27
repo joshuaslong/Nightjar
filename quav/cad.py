@@ -10,6 +10,7 @@ from cadquery import Vector
 
 from .design import Design
 from .ead import COLLECTOR_CHORD_M, EadGeometry
+from .shapes import naca4
 
 ROOT = "quiet_uav"
 WING_DIHEDRAL_DEG = 2.0
@@ -26,29 +27,6 @@ COLOURS = {
     "prop_disc": (0.3, 0.3, 0.3, 0.25), "payload_bay": (0.2, 0.6, 0.9, 0.35),
     "ion_module": (0.85, 0.45, 0.1),
 }
-
-
-def naca4(code: str, n: int = 40) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """Upper and lower surface points of a closed-trailing-edge NACA 4-digit section, unit chord."""
-    m, p, t = int(code[0]) / 100.0, int(code[1]) / 10.0, int(code[2:]) / 100.0
-    upper, lower = [], []
-    for i in range(n + 1):
-        x = 0.5 * (1.0 - math.cos(math.pi * i / n))
-        yt = 5 * t * (0.2969 * math.sqrt(x) - 0.1260 * x - 0.3516 * x**2
-                      + 0.2843 * x**3 - 0.1036 * x**4)
-        if m == 0:
-            yc, slope = 0.0, 0.0
-        elif x < p:
-            yc, slope = m / p**2 * (2 * p * x - x * x), 2 * m / p**2 * (p - x)
-        else:
-            yc = m / (1 - p) ** 2 * (1 - 2 * p + 2 * p * x - x * x)
-            slope = 2 * m / (1 - p) ** 2 * (p - x)
-        th = math.atan(slope)
-        upper.append((x - yt * math.sin(th), yc + yt * math.cos(th)))
-        lower.append((x + yt * math.sin(th), yc - yt * math.cos(th)))
-    upper[0] = lower[0] = (0.0, 0.0)
-    upper[-1] = lower[-1] = (1.0, 0.0)
-    return upper, lower
 
 
 def _section(code: str, chord: float, x_le: float, y: float, z: float) -> cq.Wire:
