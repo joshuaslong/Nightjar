@@ -96,3 +96,10 @@ def test_ion_wind_is_reported_and_only_makes_closure_harder(study):
     capped, wind_capped = result["cruise_capped"], result["cruise_wind_capped"]
     if not capped.closes:
         assert not wind_capped.closes and wind_capped.shortfall_n > capped.shortfall_n
+
+
+def test_disturbance_section_reports_layouts_and_smooth_flow(study):
+    text = (study[0] / "wing_ion_report.md").read_text()
+    assert "Reducing the disturbance" in text and "Smooth flow" in text
+    assert "Gap is the lever" in text
+    assert "not a model result" in text          # the literature-based judgement is labelled

@@ -19,7 +19,7 @@ from quav.ead import (CONVERTER_EFFICIENCY, CONVERTER_KG_PER_KW, CONVERTER_MIN_K
                       ead_performance, onset_voltage, peek_field)
 from quav.ead_search import BOUNDS, PUBLISHED, optimise, pareto
 from quav.prop import prop_report
-from quav import ion_wind
+from quav import ion_wind, laminar
 from quav.field2d import EPS0, Grid, Wire, laplace_line_charges, simulate
 from quav.shapes import airfoil, half_plane_x, outside_circle
 from quav.sizing import (G, PROP_EFFICIENCY, level_drag_n, mass_breakdown, performance,
@@ -382,8 +382,11 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         f"**With the ion wind included, ion-only cruise {state(cruise_wind)}**; without it, it "
         f"{state(cruise)}. **Within 80 kV it {state(capped_wind)}**; without it, it "
         f"{state(capped)}. The propeller aircraft manages about {prop.endurance_min:.0f} minutes "
-        f"at {prop.cruise_power_w:.0f} W. So the ion wind hurts the case slightly and does not "
-        "change the conclusion.")
+        f"at {prop.cruise_power_w:.0f} W. "
+        + ("So the ion wind hurts the case slightly and does not change either verdict."
+           if (cruise_wind.closes, capped_wind.closes) == (cruise.closes, capped.closes) else
+           "So the ion wind is a small loss, but the margin was smaller still: it changes a "
+           "verdict above from closing to not closing."))
 
     def check(tag, label):
         try:
@@ -431,9 +434,13 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         "- **Laminar flow:** both flow states are fully turbulent. If the real clean wing kept "
         "laminar flow over part of its surface and the discharge destroyed it, the penalty "
         f"would be larger, by up to {(xf['cd_tripped'] - xf['cd_free']) * runs[0]['q'] * span:.2f} N "
-        "over the span on XFOIL's figures. The aircraft's drag budget (zero-lift drag "
-        "coefficient 0.022) does not rely on laminar flow, so this is a risk to a better-than-"
-        "budget wing, not to the numbers above.\n"
+        "over the span on XFOIL's figures. That matters if the aircraft's drag budget counts on "
+        "laminar flow; Reducing the disturbance, below, looks at how likely the discharge is to "
+        "destroy it.\n"
+        f"- **Wing section:** every run here is on NACA {WING_SECTION}, the section the field "
+        "solver uses as the collector. If the airframe's wing section differs, the size of the "
+        "effect should carry over (it comes from the ion wind speeding the flow up), but the "
+        "laminar-flow results are specific to this section.\n"
         "- **One-way coupling:** the changed airflow does not feed back on the discharge. Ions "
         "drift at 100 m/s or more and the ion wind changes the air speed by well under 1 m/s.\n"
         "- **Near the skin:** the field grid is coarser than the boundary layer, so how the ion "
@@ -445,6 +452,136 @@ def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_w
         "- **Stall:** only cruise angles were simulated. Any effect on maximum lift or stall, "
         "where published tests see the largest changes, is not covered."]
     return [intro, summary, verdict] + trust, {"effect": effect, "checks": checks}
+
+
+def _disturbance_section(runs, d, v):
+    """Which layout disturbs the wing least, and whether smooth (laminar) flow survives."""
+    chord = d.mean_chord_m
+    layouts = [("main", 0.09, 81e3, 0.0), ("height", 0.09, 81e3, 0.03), ("height", 0.09, 81e3, -0.03),
+               ("main", 0.15, 115e3, 0.0), ("height", 0.15, 115e3, 0.03),
+               ("height", 0.15, 115e3, -0.03)]
+    layouts += sorted({("wide", r["ion"][0], r["ion"][2], 0.0) for r in runs if r["tag"] == "wide"})
+    rows, lam_rows, found = [], [], []
+    for tag, g, volts, z in layouts:
+        try:
+            i = ion_wind.interaction(runs, g, volts, tag=tag, z_m=z)
+            c = laminar.compare(runs, chord, g, volts, z, tag)
+        except (KeyError, ValueError):
+            continue
+        on = next(r for r in runs if r["tag"] == tag and r["ion"] == [g, z, volts])
+        found.append((g, z, i, c))
+        rows.append((f"{g * 1000:.0f}", f"{z * 1000:+.0f}", f"{volts / 1e3:.0f}",
+                     f"{i.thrust_n_per_m:.3f}", f"{on['power_w_per_m']:.0f}",
+                     f"{i.drag_delta_n_per_m:+.4f}", f"{i.loss_fraction:.1%}",
+                     f"{i.lift_gain_fraction:+.1%}", f"{c['ue_gain']:+.1%}"))
+        lam_rows.append((f"{g * 1000:.0f}", f"{z * 1000:+.0f}", f"{volts / 1e3:.0f}",
+                         f"{c['footprint']:.0%}",
+                         f"{c['upper_end_off']:.3f} / {c['upper_end_on']:.3f}",
+                         f"{c['upper_n_off']:.1f} / {c['upper_n_on']:.1f}",
+                         f"{c['lower_n_off']:.1f} / {c['lower_n_on']:.1f}"))
+    if not rows:
+        return []
+    level = [(g, i) for g, z, i, c in found if z == 0.0]
+    best_g, best = min(level, key=lambda t: t[1].loss_fraction)
+    worst_g, worst = max(level, key=lambda t: t[1].loss_fraction)
+    shift = max(abs(c["upper_end_on"] - c["upper_end_off"]) for *_, c in found)
+    n_max = max(max(c["upper_n_on"], c["lower_n_on"]) for *_, c in found)
+    reach = max(c["footprint"] for *_, c in found)
+    near = min(c["footprint"] for *_, c in found)
+    heights = [(g, z, i) for g, z, i, c in found if z != 0.0]
+    if heights:
+        spread = max(abs(i.loss_fraction - next(j for gg, j in level if gg == g).loss_fraction)
+                     for g, z, i in heights)
+        height_text = (f"Moving the wire 30 mm above or below the leading-edge line changes the "
+                       f"share of thrust lost by at most {spread:.1%} of thrust; ")
+        up = [(g, i) for g, z, i in heights if z > 0]
+        height_text += ("the main effect of height is on lift, not drag. " if up else "")
+    else:
+        height_text = ""
+    wire_re = v * 2 * EMITTER_RADIUS_M / laminar.NU
+    xs = laminar.XFOIL_SEPARATION
+    clean = {r["alpha"]: laminar.analyse(r["wall"], chord)["upper"].x_end
+             for r in runs if r["tag"] == "main" and r["ion"] is None and "wall" in r}
+    check = ", ".join(f"{clean[a]:.2f} against {xs[a]:.2f} at {a} degrees" for a in xs if a in clean)
+    return [
+        "## Reducing the disturbance",
+        "Two questions: which layout adds the least drag and changes the flow over the wing "
+        "least, and does the wing's smooth (laminar) flow survive the discharge. Model output "
+        "unless marked otherwise.",
+        "### Layout",
+        "Each row is one layout near the top of its voltage range. Wire height is above (+) or "
+        "below (-) the leading-edge line. The last column is the rise in peak air speed over "
+        "the upper surface, a direct measure of how much the ion wind changes the flow there.",
+        _table(["Gap (mm)", "Wire height (mm)", "kV", "Ion thrust (N/m)", "Discharge power (W/m)",
+                "Extra wing drag (N/m)", "Share of thrust lost", "Lift gain at fixed angle",
+                "Peak speed rise"], rows),
+        f"- **Gap is the lever.** The share of thrust lost falls from {worst.loss_fraction:.1%} "
+        f"at {worst_g * 1000:.0f} mm to {best.loss_fraction:.1%} at {best_g * 1000:.0f} mm: a wire "
+        "further ahead spreads the same thrust over a deeper layer of air, so the wing sees a "
+        "smaller speed-up. The cost is voltage, since the same thrust needs more of it at a "
+        "wider gap, and a longer, draggier wire support that is not modelled here. The rows "
+        "beyond 150 mm need 150 kV or more and are there to show the trend.\n"
+        f"- **Wire height.** {height_text}Thrust is best with the wire level with the leading "
+        "edge (see Where the wire should sit), so there is no reason to move it.\n"
+        "- **For a given layout, the disturbance scales with thrust.** The share lost barely "
+        "changes with voltage, so running at lower thrust lowers the extra drag and the speed-up "
+        "in proportion. There is no voltage at which the wing is disturbed less per unit of "
+        "thrust.\n"
+        "- **Not explored:** limiting the conducting skin to the nose, and other wing sections. "
+        "The field solver treats the whole skin as one grounded conductor and has no insulating "
+        "surfaces, and the wing section belongs to the main airframe design.",
+        "### Smooth flow",
+        "The boundary layer on each surface was marched from the stagnation point with a "
+        "standard laminar method (Thwaites, with the e^N method for the growth of instability "
+        "waves), driven by the simulated surface pressure and the ion force next to the skin. "
+        "On this section at this Reynolds number the upper surface does not reach natural "
+        "transition: the laminar layer separates near 40 % chord and goes turbulent in a "
+        "separation bubble. The table gives where attached laminar flow ends on the upper "
+        "surface and how far instability waves have grown (N; natural transition needs about 9), "
+        "discharge off / on, averaged over the 3 and 4 degree runs. The lower surface stays "
+        "laminar to the trailing edge in every case.",
+        _table(["Gap (mm)", "Wire height (mm)", "kV", "Chord holding 90 % of near-skin ion force",
+                "Upper laminar flow ends at (chord), off / on", "Upper N by then, off / on",
+                "Lower N at trailing edge, off / on"], lam_rows),
+        f"- **The steady effect is negligible.** The ion wind moves the end of attached laminar "
+        f"flow by at most {shift:.3f} of chord, and N stays at or below {n_max:.1f}, far short of "
+        "9. The ion wind does not push the laminar layer towards transition, and does not "
+        "usefully delay separation either.\n"
+        f"- **Where the discharge touches the skin.** 90 % of the ion force next to the skin "
+        f"falls within the first {near:.0%} of chord at the narrowest gap in the table and the "
+        f"first {reach:.0%} at the widest. A wider gap spreads the discharge over more of the "
+        "wing, including more of the laminar region. In this steady model that force is too "
+        "weak to matter, but it is the one way in which a wider gap exposes more smooth flow "
+        "to the discharge.\n"
+        f"- **The wire's wake.** At {v:.1f} m/s the 40 micrometre wire has a Reynolds number of "
+        f"about {wire_re:.0f}, below the 40 to 50 at which a cylinder starts shedding vortices, so "
+        "its wake should be steady. A thicker wire or a rough standoff would not be.\n"
+        f"- **Method check:** on the clean wing the march puts laminar separation at {check} "
+        "(this model against XFOIL), and it reproduces the textbook flat-plate transition "
+        "Reynolds number of about 2.8 million.",
+        "What this cannot answer is whether unsteadiness in the discharge itself trips the flow. "
+        "A real positive corona is not perfectly steady (current pulses, streamers near "
+        "breakdown, wire vibration), and none of that is in a steady model. Published "
+        "experiments point both ways:\n"
+        "- Ketcham and Velkoff (Ohio State, 1967) hung positive corona wires above a flat plate, "
+        "outside the boundary layer, and reported transition moved downstream by about 45 mm at "
+        "53 m/s, with no effect at a lower speed. This is the closest published case to a wire "
+        "ahead of a wing. The figures were read from a poor scan and should be checked before "
+        "being quoted.\n"
+        "- Kurz and others (TU Darmstadt and ONERA, 2013) delayed transition on an airfoil by up "
+        "to 35 % of chord at 7 m/s with a steady surface plasma actuator, and moved it forward "
+        "when they forced the boundary layer at its own instability frequency.\n"
+        "- Joussot and others (Orleans, 2013) found on a flat plate at 20 m/s that the same "
+        "actuator promoted transition when placed far upstream and delayed it when placed close "
+        "to the natural transition point, and that too much excitation promoted it.\n"
+        "The last two used surface actuators driven by alternating voltage, not a DC wire ahead "
+        "of the wing, so they show the mechanisms, not this design's outcome. Taken together: a "
+        "steady discharge is more likely neutral or mildly helpful than harmful, and an unsteady "
+        "one is the risk. That is an assumption drawn from the literature, not a model result, "
+        "and only a wind-tunnel or bench test with a hot wire or a microphone on the skin will "
+        "settle it. Design choices that lower the risk: run well below the arcing margin, where "
+        "the corona is steadier; use a smooth, well-tensioned wire; and keep standoffs thin and "
+        "few."]
 
 
 def _curve(runs, max_v=math.inf):
@@ -718,6 +855,7 @@ def wing_study(outdir, d: Design, h: float = 0.006, margin_m: float = 0.9) -> di
         *wind_text[2:3],
         "### How far to trust it",
         wind_tables["checks"], *wind_text[3:],
+        *_disturbance_section(wind_runs, base, v),
         "## Trailing stage",
         f"A second wire behind the trailing edge with its own rod collector, at "
         f"{op.voltage_v / 1e3:.0f} kV, compared with the leading-edge stage alone:",

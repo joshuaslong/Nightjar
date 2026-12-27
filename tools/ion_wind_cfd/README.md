@@ -8,7 +8,8 @@ this folder, OpenFOAM or gmsh.
 
 For each electrode layout and voltage it takes the ion force field from the 2D
 field solver, adds it as a volume force to a steady 2D flow simulation of the
-wing section, and records the force on the wing with the discharge on and off.
+wing section, and records the force on the wing, and the pressure and ion force
+along its skin, with the discharge on and off.
 
 - Solver: OpenFOAM v1912 `simpleFoam`, k-omega SST, second-order upwind.
 - Mesh: gmsh, about 46,000 cells, quad boundary layer with a 25 micrometre
@@ -26,5 +27,5 @@ wing section, and records the force on the wing with the discharge on and off.
     sh tools/ion_wind_cfd/build.sh of
     python tools/ion_wind_cfd/study.py
 
-About 40 runs of two to four minutes each, four at a time. `study.py` lists
+About 50 runs of two to four minutes each, four at a time. `study.py` lists
 the cases; finished runs are cached under `out/ion_wind_cfd`.

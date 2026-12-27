@@ -1,6 +1,6 @@
 // fvOption for simpleFoam: adds a fixed volume force to the momentum equation
-// (field "ionForce", force/density, m/s^2) and logs the force on the wall patch
-// "wing". It does the logging itself because function objects are broken in the
+// (field "ionForce", force/density, m/s^2), logs the force on the wall patch "wing"
+// and writes the pressure and near-wall ion force along it. It does the logging itself because function objects are broken in the
 // Ubuntu 24.04 build of OpenFOAM 1912.
 #include "cellSetOption.H"
 #include "fvMatrices.H"
@@ -34,6 +34,17 @@ public:
         const vector fp = gSum(p*mesh_.Sf().boundaryField()[w]);
         const vector fv = gSum(-nu*U.boundaryField()[w].snGrad()*mesh_.magSf().boundaryField()[w]);
         log_() << it << ' ' << fp.x() << ' ' << fp.y() << ' ' << fv.x() << ' ' << fv.y() << endl;
+        if (it % 50) return;
+        // Wall distribution for the boundary-layer analysis: face centre, pressure, and the
+        // ion force in the cell next to the wall (both divided by density).
+        OFstream wall(fileName("wingWall.dat"));
+        const vectorField& c = mesh_.Cf().boundaryField()[w];
+        const labelUList& cells = mesh_.boundary()[w].faceCells();
+        forAll(c, i)
+        {
+            const vector f = f_.valid() ? f_()[cells[i]] : vector::zero;
+            wall << c[i].x() << ' ' << c[i].y() << ' ' << p[i] << ' ' << f.x() << ' ' << f.y() << nl;
+        }
     }
     virtual bool read(const dictionary& dict) { return cellSetOption::read(dict); }
 };
