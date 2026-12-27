@@ -22,7 +22,7 @@ def test_performance_rejects_ion_penalties_when_module_is_off():
 @pytest.fixture(scope="module")
 def no_ion_out(tmp_path_factory):
     path = tmp_path_factory.mktemp("no_ion")
-    build.main(outdir=path, d=Design(ion_module=False))
+    build.main(outdir=path, d=Design(ion_module=False), include_wing=False)
     return path
 
 
@@ -96,7 +96,7 @@ def test_cruise_noise_uses_the_sizing_power():
 @pytest.fixture(scope="module")
 def default_out(tmp_path_factory):
     path = tmp_path_factory.mktemp("default")
-    build.main(outdir=path)
+    build.main(outdir=path, include_wing=False)
     return path
 
 

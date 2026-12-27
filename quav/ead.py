@@ -72,10 +72,14 @@ def default_stage_pitch(gap_m: float) -> float:
     return min_stage_pitch(gap_m) + STAGE_CLEARANCE_M
 
 
+def peek_field(radius_m: float) -> float:
+    """Surface field at which a thin wire in air starts corona (Peek's law, SI units)."""
+    return 3.0e6 * (1.0 + 0.0301 / math.sqrt(radius_m))
+
+
 def onset_voltage(g: EadGeometry) -> float:
     r = g.emitter_radius_m
-    surface_field = 3.0e6 * (1.0 + 0.0301 / math.sqrt(r))  # Peek's law, SI
-    return surface_field * r * math.log(g.gap_m / r)
+    return peek_field(r) * r * math.log(g.gap_m / r)
 
 
 def stage_factor(stages: int) -> float:
