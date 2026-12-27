@@ -1,0 +1,578 @@
+"""NJ-2: first concept design of the 1 kg-camera solar observation aircraft.
+
+quav.patrol sized this aircraft from fractions (35 % structure, 35 % battery,
+65 % of the wing under cells). This module replaces the fractions with a list
+of parts: a named camera, a battery made of real cells, solar cells laid out
+one by one on the wing, a motor sized by the hand launch, and a balance check.
+The wing is still set by the 10 m/s stall speed, so it grows if the parts weigh
+more than the fractions said.
+
+An unarmed observation aircraft: the only payload is a camera. Everything here
+is model output at sea-level density; nothing has been built or measured.
+Values marked "assumed" are judgement, values marked "published" come from the
+maker's data sheet (see docs/2026-12-27-nj2-concept.md for the links).
+"""
+import math
+from dataclasses import dataclass, replace
+
+from . import patrol as P
+from .design import Design
+from .drag import GLIDE_SPEED_FACTOR, drag, glide_curve, section_cl_max
+from .geometry import NOSE_FRAC, section_points, tail_panel_dims
+from .prop import FIGURE_OF_MERIT, noise_dba, rpm_for_thrust, tip_mach
+from .quiet_modes import airframe_db_lilley
+from .sizing import BATTERY_USABLE, G, PROP_EFFICIENCY, RHO
+
+# --- Requirements carried over from the sizing study -------------------------------
+STALL_MS = 10.0                # clean stall; the hand-launch limit used for NJ-1 and the study
+ASPECT_RATIO = 14.0
+TAPER = 0.6
+
+# --- Camera: Trillium HD40-LVV (published) and what it needs around it --------------
+CAMERA_NAME = "Trillium HD40-LVV"
+CAMERA_KG = 0.750              # published
+CAMERA_W = 15.0                # published average; 75 W peak
+CAMERA_PEAK_W = 75.0
+CAMERA_WIDTH_M = 0.102         # published width x height, 102 x 152 mm
+CAMERA_HEIGHT_M = 0.152
+CAMERA_LIFT_KG = 0.12          # servo lift that lowers the ball for flight; assumed
+CAMERA_STROKE_M = 0.025        # what a round 140 mm pod leaves above a 152 mm camera
+CAMERA_BALL_BELOW_M = 0.056    # ball below the belly when lowered: just over half its height
+VIDEO_LINK_KG = 0.10           # digital video and data radio with antenna; assumed
+VIDEO_LINK_W = 6.0             # assumed
+CAMERA_MOUNT_KG = 0.03         # vibration mount, cable; assumed
+PAYLOAD_PARTS = {"camera": CAMERA_KG, "camera lift": CAMERA_LIFT_KG,
+                 "video link": VIDEO_LINK_KG, "mount and cable": CAMERA_MOUNT_KG}
+
+# --- Avionics (assumed, typical open autopilot hardware) ---------------------------
+AVIONICS_PARTS = {"autopilot": 0.045, "GPS and compass": 0.035, "airspeed probe": 0.015,
+                  "command radio": 0.040, "traffic receiver (ADS-B in)": 0.020,
+                  "strobe and position lights": 0.035, "power board and regulator": 0.040,
+                  "wiring": 0.070}
+AVIONICS_W = 10.0              # as in the study
+
+# --- Battery: 6 in series, 5 in parallel, LG INR21700-M58T --------------------------
+CELL_NAME = "LG INR21700-M58T"
+CELL_WH = 20.3                 # measured at a 0.2C discharge by an independent tester, not by LG
+CELL_KG = 0.0708               # same tester, bare cell
+CELL_DIA_M, CELL_LEN_M = 0.0214, 0.0705
+CELL_MAX_A = 12.5              # seller's continuous rating; long life needs far less
+SERIES, PARALLEL = 6, 5
+PACK_OVERHEAD = 0.08           # holders, nickel strip, balance board, wrap, leads; assumed
+CELL_NOMINAL_V, CELL_EMPTY_V, CELL_FULL_V = 3.6, 3.0, 4.2
+
+# --- Solar array --------------------------------------------------------------------
+CELL_SPAN_M = 0.125            # Maxeon Gen III back-contact cell, 125 mm square, cut in strips
+CELL_STRIP_M = 0.125 / 3       # each cell cut in three along the span: 125 x 41.7 mm
+CELL_GAP_M = 0.0015
+CELL_FRONT_FRAC = 0.10         # no cells ahead of this: the skin curves too tightly; assumed
+CELL_BACK_FRAC = 0.90          # no cells behind this where there is no control surface; assumed
+HINGE_FRAC = 0.75              # aileron hinge line
+HINGE_MARGIN_FRAC = 0.03
+CENTRE_SPAN_FRAC = 0.40        # centre panel as a share of the span (three-piece wing)
+AILERON_SPAN_FRAC = 0.55       # outer share of each tip panel that carries an aileron
+ROOT_KEEPOUT_M = 0.075         # wing bolts and hatch over the fuselage
+JOINT_KEEPOUT_M = 0.030        # each side of a panel joint
+TIP_KEEPOUT_M = 0.060
+STRING_VMP_V = 0.62            # published, per cell at 25 C
+STRING_VOC_V = 0.73
+CELL_W_PER_M2_STC = 3.64 / 0.125**2 * 0.985   # published 3.64 W per cell; 1.5 % lost in cutting, assumed
+MPPT_KG_EACH = 0.020           # one boost tracker per wing panel; assumed
+TIP_DIHEDRAL_DEG = 6.0
+
+# --- Structure and fittings (assumed area and length weights) -----------------------
+WING_KG_PER_M2 = 1.35          # moulded sandwich skins, carbon spar, without cells
+WING_JOINER_KG = 0.10          # two carbon joiners, pins, panel connectors
+TAIL_KG_PER_M2 = 1.00
+POD_KG_PER_M2 = 0.75           # pod shell per square metre of skin, with bulkheads and hatches
+BOOM_KG_PER_M = 0.11           # carbon tube
+SKID_KG = 0.05
+SKID_DEPTH_M = 0.040           # two rails ahead of the camera, deeper than the raised ball
+SKID_CDA_M2 = 3.0e-4           # both rails, thin and aligned with the flow; assumed
+SERVO_KG, SERVOS = 0.022, 4    # two ailerons, two tail surfaces
+LINKAGE_KG = 0.04
+HARNESS_KG = 0.12              # power and signal wiring through wing and boom
+MARGIN_FRACTION = 0.03         # unallocated growth allowance on everything else
+
+# --- Propulsion -----------------------------------------------------------------------
+PROP_DIA_PER_SPAN = P.PROP_DIA_PER_SPAN
+MOTOR_KG_PER_KW_PEAK = 0.30    # low-speed outrunner at its short-burst rating; assumed
+MOTOR_MIN_KG = 0.12
+ESC_KG = 0.04
+PROP_KG = 0.09                 # two folding blades, hub and spinner
+DRIVE_EFFICIENCY = 0.85        # battery to shaft at full power: controller and motor; assumed
+LAUNCH_SPEED_MS = 7.0          # speed a person gives a 6 kg aircraft from a running throw; assumed
+LAUNCH_ANGLE_DEG = 10.0
+LAUNCH_HEIGHT_M = 2.0
+LAUNCH_MAX_DROP_M = 0.5        # the aircraft may settle this far below the release height
+LAUNCH_CL = 1.05               # lift coefficient held until flying speed (clean stall is 1.2)
+LAUNCH_CD0, LAUNCH_OSWALD = 0.020, 0.70   # rough polar for the launch, camera raised; assumed
+CLIMB_MS = P.CLIMB_MS
+
+# --- Fuselage proportions ---------------------------------------------------------------
+FUSELAGE_DIA_M = 0.14          # 102 mm camera plus lift rails and wall
+FUSELAGE_LEN_PER_SPAN = 0.56   # NJ-1 uses 0.52; the longer nose puts the camera between the
+                               # folded blade tips and the wing
+BOOM_JOINT_FRAC = 0.62         # where the fuselage comes apart for transport, share of length
+BLADE_CLEARANCE_M = 0.03       # folded blade tip to the camera
+TAIL_ARM_PER_SPAN = P.TAIL_ARM_PER_SPAN
+CG_STATIC_MARGIN = 0.12        # centre of gravity this share of the mean chord ahead of the neutral point
+TAIL_EFFICIENCY = 0.90
+DOWNWASH_GRADIENT = 0.30       # assumed for this aspect ratio and tail position
+
+# --- Landing ------------------------------------------------------------------------------
+SKID_FRICTION = 0.4            # belly skid on dry grass or dirt; assumed
+APPROACH_FACTOR = 1.2
+SPOILERON_GLIDE_RATIO = 9.0    # both ailerons raised 25 degrees; assumed, to be measured
+OBSTACLE_M = 15.0
+
+# --- Later experiment, not part of this design ------------------------------------------
+ION_PROVISION = {"hardpoints": "two M4 hard points per side under the centre panel spar",
+                 "power": "one fused 24 V, 100 W spare output at the wing root",
+                 "mass_allowance_kg": 0.30}
+
+
+@dataclass(frozen=True)
+class SolarCell:
+    panel: str        # "centre", "right tip" or "left tip"
+    x_frac: float     # leading edge of the strip as a share of local chord
+    y_m: float        # inner edge, measured along the span from the centreline (signed)
+    chord_m: float    # local wing chord used to place it
+
+
+@dataclass(frozen=True)
+class Concept:
+    design: Design
+    aircraft: P.Aircraft          # the same record the sizing study uses, so its tools apply
+    masses: dict                  # group -> {part -> kg}
+    cells: tuple                  # SolarCell, ...
+    motor_peak_w: float
+    launch: dict
+    balance: dict
+
+    @property
+    def mass_kg(self) -> float:
+        return self.aircraft.mass_kg
+
+    @property
+    def group_kg(self) -> dict:
+        return {g: sum(parts.values()) for g, parts in self.masses.items()}
+
+    @property
+    def cell_area_m2(self) -> float:
+        return len(self.cells) * CELL_SPAN_M * CELL_STRIP_M
+
+
+def battery() -> dict:
+    cells = SERIES * PARALLEL
+    return {"cells": cells, "wh": cells * CELL_WH, "kg": cells * CELL_KG * (1 + PACK_OVERHEAD),
+            "nominal_v": SERIES * CELL_NOMINAL_V, "empty_v": SERIES * CELL_EMPTY_V,
+            "full_v": SERIES * CELL_FULL_V, "max_a": PARALLEL * CELL_MAX_A,
+            "wh_per_kg": CELL_WH / (CELL_KG * (1 + PACK_OVERHEAD))}
+
+
+# --- Geometry ---------------------------------------------------------------------------
+def make_design(area_m2: float, **over) -> Design:
+    span = math.sqrt(area_m2 * ASPECT_RATIO)
+    base = dict(span_m=span, aspect_ratio=ASPECT_RATIO, taper=TAPER,
+                fuselage_len_m=FUSELAGE_LEN_PER_SPAN * span, fuselage_dia_m=FUSELAGE_DIA_M,
+                tail_arm_m=TAIL_ARM_PER_SPAN * span, prop_dia_m=PROP_DIA_PER_SPAN * span,
+                payload_mass_kg=sum(PAYLOAD_PARTS.values()),
+                payload_power_w=CAMERA_W + VIDEO_LINK_W,
+                payload_bay_mm=(150.0, CAMERA_WIDTH_M * 1000 + 10, 110.0),
+                battery_wh=battery()["wh"], battery_wh_per_kg=battery()["wh_per_kg"],
+                ion_module=False)
+    base.update(over)
+    return Design(**base)
+
+
+def chord_at(d: Design, y_m: float) -> float:
+    return d.root_chord_m + (d.tip_chord_m - d.root_chord_m) * abs(y_m) / (d.span_m / 2)
+
+
+def joint_y_m(d: Design) -> float:
+    return CENTRE_SPAN_FRAC * d.span_m / 2
+
+
+def aileron_start_y_m(d: Design) -> float:
+    half = d.span_m / 2
+    return half - AILERON_SPAN_FRAC * (half - joint_y_m(d))
+
+
+def cell_layout(d: Design) -> tuple:
+    """Place cut cells on the upper surface, one spanwise column at a time.
+
+    Each column is one cell wide (125 mm). It takes as many 41.7 mm strips as fit
+    between the front limit and either the rear limit or the aileron hinge, judged
+    at the column's outboard edge where the chord is shortest.
+    """
+    half, joint, ail = d.span_m / 2, joint_y_m(d), aileron_start_y_m(d)
+    zones = [("centre", ROOT_KEEPOUT_M, joint - JOINT_KEEPOUT_M),
+             ("tip", joint + JOINT_KEEPOUT_M, half - TIP_KEEPOUT_M)]
+    pitch_y, pitch_x = CELL_SPAN_M + CELL_GAP_M, CELL_STRIP_M + CELL_GAP_M
+    right = []
+    for panel, y0, y1 in zones:
+        columns = int((y1 - y0 + CELL_GAP_M) / pitch_y)
+        start = y0 + 0.5 * ((y1 - y0) - (columns * pitch_y - CELL_GAP_M))   # centred in the zone
+        for i in range(columns):
+            y_in = start + i * pitch_y
+            y_out = y_in + CELL_SPAN_M
+            c = chord_at(d, y_out)
+            back = HINGE_FRAC - HINGE_MARGIN_FRAC if y_out > ail else CELL_BACK_FRAC
+            rows = int(((back - CELL_FRONT_FRAC) * c + CELL_GAP_M) / pitch_x)
+            for r in range(rows):
+                right.append((panel, CELL_FRONT_FRAC + r * pitch_x / c, y_in, c))
+    cells = []
+    for panel, xf, y, c in right:
+        cells.append(SolarCell("centre" if panel == "centre" else "right tip", xf, y, c))
+        cells.append(SolarCell("centre" if panel == "centre" else "left tip", xf,
+                               -(y + CELL_SPAN_M), c))
+    return tuple(cells)
+
+
+def strings(cells) -> dict:
+    """Cells per wing panel and how they are wired: series strings whose open-circuit
+    voltage stays below the empty battery, so a simple boost tracker always works."""
+    limit = int(battery()["empty_v"] / STRING_VOC_V)
+    out = {}
+    for panel in ("centre", "right tip", "left tip"):
+        n = sum(1 for c in cells if c.panel == panel)
+        n_strings = max(1, math.ceil(n / limit))
+        per = n // n_strings
+        out[panel] = {"cells": n, "strings": n_strings, "cells_per_string": per,
+                      "unused": n - per * n_strings, "vmp": per * STRING_VMP_V,
+                      "voc": per * STRING_VOC_V,
+                      "stc_w": per * n_strings * CELL_SPAN_M * CELL_STRIP_M * CELL_W_PER_M2_STC}
+    return out
+
+
+# --- Launch ---------------------------------------------------------------------------------
+def thrust_from_shaft_w(dia_m: float, shaft_w: float, v_ms: float) -> float:
+    """Invert the momentum-theory power in quav.prop for thrust (bisection)."""
+    area = math.pi * dia_m**2 / 4.0
+
+    def power(t):
+        vi = 0.5 * (-v_ms + math.sqrt(v_ms**2 + 2.0 * t / (RHO * area)))
+        return t * v_ms + t * vi / FIGURE_OF_MERIT
+    lo, hi = 0.0, 500.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if power(mid) < shaft_w else (lo, mid)
+    return 0.5 * (lo + hi)
+
+
+def launch(d: Design, mass_kg: float, motor_w: float, v0: float = LAUNCH_SPEED_MS,
+           dt: float = 0.005) -> dict:
+    """Point-mass hand launch: thrown at v0 and LAUNCH_ANGLE_DEG, wings held at
+    LAUNCH_CL (so the aircraft settles while slower than flying speed), full power.
+    Returns the lowest height relative to the release and the time to reach
+    1.2 x stall. No wind, no gusts, no thrower's error."""
+    s, w = d.wing_area_m2, mass_kg * G
+    k = 1.0 / (math.pi * d.aspect_ratio * LAUNCH_OSWALD)
+    ang = math.radians(LAUNCH_ANGLE_DEG)
+    vx, vz, z, t, lowest = v0 * math.cos(ang), v0 * math.sin(ang), 0.0, 0.0, 0.0
+    target = 1.2 * STALL_MS
+    static = thrust_from_shaft_w(d.prop_dia_m, motor_w * DRIVE_EFFICIENCY, 0.0)
+    while t < 20.0:
+        v = math.hypot(vx, vz)
+        if v >= target:
+            break
+        q = 0.5 * RHO * v * v
+        cl = min(LAUNCH_CL, w / (q * s)) if vz >= 0 else LAUNCH_CL
+        lift, dr = q * s * cl, q * s * (LAUNCH_CD0 + k * cl * cl)
+        thrust = thrust_from_shaft_w(d.prop_dia_m, motor_w * DRIVE_EFFICIENCY, v)
+        ux, uz = vx / v, vz / v
+        ax = (thrust * ux - dr * ux - lift * uz) / mass_kg
+        az = (thrust * uz - dr * uz + lift * ux - w) / mass_kg
+        vx, vz, z, t = vx + ax * dt, vz + az * dt, z + vz * dt, t + dt
+        lowest = min(lowest, z)
+    return {"lowest_m": lowest, "time_s": t, "reached": math.hypot(vx, vz) >= target,
+            "static_thrust_n": static, "thrust_to_weight": static / w, "throw_ms": v0}
+
+
+def motor_for_launch(d: Design, mass_kg: float, cruise_drag_n: float, v_cruise: float) -> float:
+    """Smallest motor (electrical W, in 10 W steps) that both climbs at CLIMB_MS and keeps
+    the hand launch within LAUNCH_MAX_DROP_M of the release height."""
+    climb_w = (CLIMB_MS * mass_kg * G + cruise_drag_n * v_cruise) / PROP_EFFICIENCY
+    w = math.ceil(climb_w / 10.0) * 10.0
+    while w < 3000.0:
+        r = launch(d, mass_kg, w)
+        if r["reached"] and r["lowest_m"] >= -LAUNCH_MAX_DROP_M:
+            return w
+        w += 10.0
+    raise ValueError("no motor up to 3 kW makes the hand launch")
+
+
+# --- Mass ---------------------------------------------------------------------------------------
+def pod_wetted_m2(d: Design) -> float:
+    from .geometry import fuselage_profile
+    xs, rs = fuselage_profile(d)
+    end = d.boom_start_frac * d.fuselage_len_m
+    return sum(math.pi * (r0 + r1) * math.hypot(x1 - x0, r1 - r0)
+               for x0, x1, r0, r1 in zip(xs, xs[1:], rs, rs[1:]) if x0 < end)
+
+
+def mass_parts(d: Design, cells, motor_w: float) -> dict:
+    tail = tail_panel_dims(d)
+    cell_area = len(cells) * CELL_SPAN_M * CELL_STRIP_M
+    boom_m = (1.0 - d.boom_start_frac) * d.fuselage_len_m + 0.10   # 100 mm socketed into the pod
+    groups = {
+        "Camera and link": dict(PAYLOAD_PARTS),
+        "Battery": {f"{SERIES * PARALLEL} cells": SERIES * PARALLEL * CELL_KG,
+                    "pack build": SERIES * PARALLEL * CELL_KG * PACK_OVERHEAD},
+        "Structure": {"wing": WING_KG_PER_M2 * d.wing_area_m2, "wing joiners": WING_JOINER_KG,
+                      "tail": TAIL_KG_PER_M2 * tail["area_m2"],
+                      "fuselage pod": POD_KG_PER_M2 * pod_wetted_m2(d),
+                      "tail boom": BOOM_KG_PER_M * boom_m, "skid": SKID_KG,
+                      "servos and linkages": SERVOS * SERVO_KG + LINKAGE_KG,
+                      "wiring harness": HARNESS_KG},
+        "Solar array": {"cells, encapsulated": P.SOLAR_KG_PER_M2 * cell_area,
+                        "three trackers": 3 * MPPT_KG_EACH},
+        "Propulsion": {"motor": max(MOTOR_MIN_KG, MOTOR_KG_PER_KW_PEAK * motor_w / 1000.0),
+                       "speed controller": ESC_KG, "folding propeller and spinner": PROP_KG},
+        "Avionics": dict(AVIONICS_PARTS),
+    }
+    subtotal = sum(sum(p.values()) for p in groups.values())
+    groups["Growth allowance"] = {"unallocated": MARGIN_FRACTION * subtotal}
+    return groups
+
+
+# --- Balance --------------------------------------------------------------------------------------
+def neutral_point_frac(d: Design) -> float:
+    """Stick-fixed neutral point as a share of the mean chord behind its leading edge."""
+    from .geometry import TAIL_ASPECT as ar_t
+    a_w = 2 * math.pi * d.aspect_ratio / (d.aspect_ratio + 2)
+    a_t = 2 * math.pi * ar_t / (ar_t + 2)
+    from .geometry import TAIL_VOLUME_H
+    return 0.25 + TAIL_EFFICIENCY * TAIL_VOLUME_H * (a_t / a_w) * (1 - DOWNWASH_GRADIENT)
+
+
+def stations(d: Design) -> dict:
+    """Where things sit along the fuselage (m from the nose) before the battery is placed."""
+    from .cad import layout
+    lay = layout(d)
+    length = d.fuselage_len_m
+    qc = lay["wing_qc_x"] / 1000
+    blade = d.prop_dia_m / 2
+    camera = blade + 0.02 + BLADE_CLEARANCE_M + CAMERA_WIDTH_M / 2
+    return {"length": length, "wing_qc": qc, "tail_qc": lay["tail_qc_x"] / 1000,
+            "nose_end": NOSE_FRAC * length, "pod_end": d.pod_end_frac * length,
+            "boom_start": d.boom_start_frac * length, "camera": camera,
+            "folded_blade_tip": blade + 0.02,
+            "wing_le": qc - 0.25 * d.root_chord_m}
+
+
+def balance(d: Design, groups: dict) -> dict:
+    """Place the battery so the centre of gravity sits CG_STATIC_MARGIN ahead of the
+    neutral point, and report whether that position is inside the pod and clear of the camera."""
+    st = stations(d)
+    kg = {g: sum(p.values()) for g, p in groups.items()}
+    s = groups["Structure"]
+    mac_le = st["wing_qc"] - 0.25 * d.mean_chord_m
+    wing_x = mac_le + 0.40 * d.mean_chord_m
+    items = {   # name: (kg, x)
+        "propeller and spinner": (PROP_KG, 0.02),
+        "motor and controller": (kg["Propulsion"] - PROP_KG, 0.08),
+        "avionics": (kg["Avionics"], st["nose_end"] + 0.06),
+        "camera, lift and link": (kg["Camera and link"], st["camera"]),
+        "wing, joiners, cells, trackers": (s["wing"] + s["wing joiners"] + kg["Solar array"]
+                                           + 2 * SERVO_KG, wing_x),
+        "fuselage pod, skid, harness": (s["fuselage pod"] + s["skid"] + s["wiring harness"]
+                                        + LINKAGE_KG, 0.45 * st["boom_start"]),
+        "tail boom": (s["tail boom"], 0.5 * (st["boom_start"] + st["length"])),
+        "tail and its servos": (s["tail"] + 2 * SERVO_KG, st["tail_qc"]),
+        "growth allowance": (kg["Growth allowance"], wing_x),
+    }
+    total = sum(m for m, _ in items.values()) + kg["Battery"]
+    np_frac = neutral_point_frac(d)
+    cg_frac = np_frac - CG_STATIC_MARGIN
+    cg_x = mac_le + cg_frac * d.mean_chord_m
+    battery_x = (cg_x * total - sum(m * x for m, x in items.values())) / kg["Battery"]
+    pack_len = battery_pack_dims()["length_m"]
+    front, back = battery_x - pack_len / 2, battery_x + pack_len / 2
+    cam_front = st["camera"] - CAMERA_WIDTH_M / 2 - 0.01
+    cam_back = st["camera"] + CAMERA_WIDTH_M / 2 + 0.01
+    fits = front >= st["nose_end"] + 0.12 and back <= st["pod_end"]
+    clear = back <= cam_front or front >= cam_back
+    camera_clear = cam_back <= st["wing_le"]    # the lift needs the space above the camera
+    items["battery"] = (kg["Battery"], battery_x)
+    return {"items": items, "total_kg": total, "cg_x_m": cg_x, "cg_frac": cg_frac,
+            "neutral_point_frac": np_frac, "battery_x_m": battery_x,
+            "battery_span_m": (front, back), "camera_span_m": (cam_front, cam_back),
+            "battery_fits": fits and clear, "camera_clear_of_wing": camera_clear,
+            "stations": st}
+
+
+def battery_pack_dims() -> dict:
+    """Cells lie along the fuselage in three layers of ten (rows of 4, 3 and 3), a flat
+    brick that fits under the wing's carry-through."""
+    layers = 3
+    return {"layers": layers, "per_layer": SERIES * PARALLEL // layers,
+            "length_m": layers * CELL_LEN_M + 0.02, "width_m": 4 * CELL_DIA_M + 0.004,
+            "height_m": CELL_DIA_M * (1 + 2 * math.sin(math.radians(60))) + 0.004}
+
+
+def level_drag_n(d: Design, mass_kg: float, v_ms: float, prop_folded: bool = False) -> float:
+    """Airframe, camera ball and skid rails in level flight."""
+    return (P.level_drag_n(d, mass_kg, v_ms, CAMERA_WIDTH_M, prop_folded=prop_folded)
+            + 0.5 * RHO * v_ms**2 * SKID_CDA_M2)
+
+
+# --- Closing the design ------------------------------------------------------------------------------
+def concept(tol_kg: float = 1e-4, **design_over) -> Concept:
+    """Iterate wing area, cell layout, motor and mass until they agree."""
+    mass = 5.0     # start light and walk up: cells and motor come in whole steps, so the
+    for _ in range(200):   # loop stops at the first wing that carries its own parts
+        area = 2.0 * mass * G / (RHO * STALL_MS**2 * Design.cl_max)
+        d = make_design(area, **design_over)
+        v = GLIDE_SPEED_FACTOR * STALL_MS
+        drag_n = level_drag_n(d, mass, v)
+        motor_w = motor_for_launch(d, mass, drag_n, v)
+        cells = cell_layout(d)
+        groups = mass_parts(d, cells, motor_w)
+        new_mass = sum(sum(p.values()) for p in groups.values())
+        if new_mass <= mass + tol_kg:
+            break
+        mass = new_mass
+    else:
+        raise ValueError("NJ-2 mass loop did not converge")
+    mass = new_mass            # what the listed parts weigh; the wing was sized for this or a hair more
+    drag_n = level_drag_n(d, mass, v)
+    d = replace(d, motor_max_w=motor_w)
+    bat = battery()
+    cell_area = len(cells) * CELL_SPAN_M * CELL_STRIP_M
+    propulsion = drag_n * v / PROP_EFFICIENCY
+    glide = level_drag_n(d, mass, v, prop_folded=True)
+    spec = P.Spec("NJ-2", d.payload_mass_kg, d.payload_power_w, CAMERA_WIDTH_M,
+                  sum(AVIONICS_PARTS.values()), AVIONICS_W, STALL_MS, aspect_ratio=ASPECT_RATIO,
+                  battery_fraction=bat["kg"] / mass, battery_wh_per_kg=bat["wh_per_kg"])
+    flat = {g: sum(p.values()) for g, p in groups.items()}
+    a = P.Aircraft(spec, d, mass, flat, area, v, drag_n, glide, propulsion,
+                   propulsion + d.payload_power_w + AVIONICS_W, bat["wh"], motor_w, cell_area)
+    return Concept(d, a, groups, cells, motor_w, launch(d, mass, motor_w), balance(d, groups))
+
+
+# --- Performance --------------------------------------------------------------------------------------
+def drag_table(c: Concept, prop_folded: bool = False) -> dict:
+    """Drag by source at cruise, with the camera ball as its own line."""
+    a = c.aircraft
+    parts = dict(drag(c.design, a.mass_kg, a.cruise_ms, prop_folded=prop_folded).parts_n)
+    parts["Camera ball"] = 0.5 * RHO * a.cruise_ms**2 * P.turret_cda_m2(CAMERA_WIDTH_M)
+    parts["Skid rails"] = 0.5 * RHO * a.cruise_ms**2 * SKID_CDA_M2
+    if not prop_folded:
+        parts.pop("Stopped propeller")
+    return parts
+
+
+def glide(c: Concept) -> dict:
+    a = c.aircraft
+    ball = P.turret_cda_m2(CAMERA_WIDTH_M) + SKID_CDA_M2
+    best = None
+    for v, sink in glide_curve(c.design, a.mass_kg):
+        sink += 0.5 * RHO * v**3 * ball / (a.mass_kg * G)
+        if best is None or v / sink > best[0]:
+            best = (v / sink, v, sink)
+    return {"sink_ms": a.glide_sink_ms, "ratio": a.cruise_ms / a.glide_sink_ms,
+            "min_per_200m": 200.0 / a.glide_sink_ms / 60.0, "best_ratio": best[0],
+            "best_speed_ms": best[1]}
+
+
+def days(c: Concept) -> dict:
+    return {s: P.best_day(c.aircraft, s) for s in P.SEASONS}
+
+
+def dark_hours(c: Concept) -> float:
+    return c.aircraft.battery_hours
+
+
+def noise(c: Concept, heights=(120.0, 300.0)) -> dict:
+    a, d = c.aircraft, c.design
+    rpm = rpm_for_thrust(d.prop_dia_m, a.drag_n, a.cruise_ms)
+    climb_thrust = thrust_from_shaft_w(d.prop_dia_m, c.motor_peak_w * DRIVE_EFFICIENCY, a.cruise_ms)
+    climb_rpm = rpm_for_thrust(d.prop_dia_m, climb_thrust, a.cruise_ms)
+    out = {"cruise_rpm": rpm, "cruise_tip_mach": tip_mach(d.prop_dia_m, rpm, a.cruise_ms),
+           "climb_rpm": climb_rpm, "climb_tip_mach": tip_mach(d.prop_dia_m, climb_rpm, a.cruise_ms),
+           "heights": {}}
+    for h in heights:
+        out["heights"][h] = {
+            "cruise_dba": noise_dba(d.prop_dia_m, rpm, a.propulsion_w, distance_m=h),
+            "climb_dba": noise_dba(d.prop_dia_m, climb_rpm, c.motor_peak_w, distance_m=h),
+            "glide_db": airframe_db_lilley(d, a.mass_kg, a.cruise_ms, h)}
+    return out
+
+
+def prop_trade(c: Concept, diameters=(0.50, 0.60, None, 0.80)) -> list:
+    """Cruise speed of rotation and noise at 120 m for other propeller diameters, same thrust."""
+    a = c.aircraft
+    rows = []
+    for dia in diameters:
+        dia = c.design.prop_dia_m if dia is None else dia
+        rpm = rpm_for_thrust(dia, a.drag_n, a.cruise_ms)
+        rows.append({"dia_m": dia, "rpm": rpm, "tip_ms": math.pi * dia * rpm / 60.0,
+                     "dba_120m": noise_dba(dia, rpm, a.propulsion_w, distance_m=120.0),
+                     "chosen": dia == c.design.prop_dia_m})
+    return rows
+
+
+def landing(c: Concept) -> dict:
+    a = c.aircraft
+    v = APPROACH_FACTOR * STALL_MS
+    g = glide(c)
+    return {"approach_ms": v, "slide_m": v * v / (2 * SKID_FRICTION * G),
+            "clean_over_obstacle_m": OBSTACLE_M * g["best_ratio"],
+            "spoileron_over_obstacle_m": OBSTACLE_M * SPOILERON_GLIDE_RATIO,
+            "energy_j": 0.5 * a.mass_kg * v * v}
+
+
+def transport(c: Concept) -> list:
+    """Pieces after taking the aircraft apart: (name, length m, width m, kg)."""
+    d, s = c.design, c.masses["Structure"]
+    joint, half = joint_y_m(d), d.span_m / 2
+    wing_kg = s["wing"] + c.group_kg["Solar array"]
+    centre_share = (2 * joint * (d.root_chord_m + chord_at(d, joint)) / 2) / d.wing_area_m2
+    tail = tail_panel_dims(d)
+    st = c.balance["stations"]
+    pod_kg = c.mass_kg - wing_kg - s["wing joiners"] - s["tail"] - s["tail boom"]
+    return [("Wing centre panel", 2 * joint, d.root_chord_m, wing_kg * centre_share),
+            ("Wing tip panel (two)", half - joint, chord_at(d, joint),
+             wing_kg * (1 - centre_share) / 2),
+            ("Fuselage pod with camera and battery", BOOM_JOINT_FRAC * st["length"],
+             d.fuselage_dia_m, pod_kg),
+            ("Tail cone and boom", (1 - BOOM_JOINT_FRAC) * st["length"] + 0.06, 0.07,
+             s["tail boom"]),
+            ("Tail panel (two)", tail["length_mm"] / 1000, tail["root_mm"] / 1000, s["tail"] / 2)]
+
+
+def flap_note() -> float:
+    """Clean section maximum lift at the tip Reynolds number, for the stall margin note."""
+    return section_cl_max("sd7037", 100000.0)
+
+
+def study_point() -> P.Aircraft:
+    return P.size(P.SPECS["1 kg"])
+
+
+def day_trace(c: Concept, season: str, step_h: float = 1.0 / 30.0) -> dict:
+    """Clock time, array output and battery charge through the best single flight of a season."""
+    a = c.aircraft
+    best = P.best_day(a, season)
+    dec = P.SEASONS[season]
+    t = P.sunrise_hour(P.LATITUDE_DEG, dec) + best.launch_after_sunrise_h
+    hours, sun, charge = [t], [P.solar_w(a.solar_area_m2, P.LATITUDE_DEG, dec, t)], [a.usable_wh]
+    while charge[-1] > 0.0 and len(hours) < 96 / step_h:
+        p = P.solar_w(a.solar_area_m2, P.LATITUDE_DEG, dec, t + 0.5 * step_h)
+        net = p - a.load_w
+        q = min(a.usable_wh, charge[-1] + net * step_h * (P.CHARGE_EFFICIENCY if net > 0 else 1.0))
+        t += step_h
+        hours.append(t), sun.append(p), charge.append(max(q, 0.0))
+    return {"hours": hours, "solar_w": sun, "charge_wh": charge, "day": best}
+
+
+def variant(**constants) -> Concept:
+    """The concept re-closed with some of this module's assumptions changed, then restored."""
+    old = {k: globals()[k] for k in constants}
+    globals().update(constants)
+    try:
+        return concept()
+    finally:
+        globals().update(old)
