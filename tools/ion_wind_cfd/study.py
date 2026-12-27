@@ -2,7 +2,7 @@
 
     python tools/ion_wind_cfd/study.py [work_dir]
 
-About 50 runs of 2 to 4 minutes each, four at a time. Finished runs are cached
+About 60 runs of 2 to 4 minutes each, four at a time. Finished runs are cached
 in the work directory, so an interrupted study resumes.
 """
 import json
@@ -29,6 +29,7 @@ WIDE = ((0.21, 150), (0.27, 185))   # wider than the study's gaps, similar thrus
 # (gap, wire height); they use a 5 mm grid. The 2 mm against 3 mm check shows the grid
 # moves the result by about 0.1 % of thrust.
 COARSE_FIELD = {(0.15, 0.03), (0.21, 0.0)}
+NEW_SECTION = "sd7037"
 CHECK = (0.15, 115)   # operating point used for the sensitivity checks
 
 
@@ -48,6 +49,10 @@ def jobs():
         out += [dict(tag="height", alpha=a, ion=(g, z, kv * 1e3), **coarse(g, z))
                 for g, kv in ((0.15, 115), (0.09, 81)) for z in (-0.03, 0.03)]
         out += [dict(tag="wide", alpha=a, ion=(g, 0.0, kv * 1e3), **coarse(g, 0.0)) for g, kv in WIDE]
+    # the airframe's current wing section, for the layouts at the top of two gaps
+    out += [dict(tag=NEW_SECTION, alpha=a, section=NEW_SECTION) for a in ALPHAS_CLEAN]
+    out += [dict(tag=NEW_SECTION, alpha=a, section=NEW_SECTION, ion=(g, 0.0, kv * 1e3))
+            for g, kv in ((0.09, 81), (0.15, 115)) for a in ALPHAS_ON]
     for j in out:
         assert j.get("ion") is None or j["ion"][2] <= max_voltage(j["ion"][0]) * 1.0001
     return out

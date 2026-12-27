@@ -40,9 +40,9 @@ def half_plane_x(x_min: float):
     return lambda x, y: x >= x_min - 1e-12
 
 
-def airfoil(code: str, chord: float, x_le: float, z_le: float):
-    upper, lower = naca4(code, 80)
-    pts = [(x_le + px * chord, z_le + pz * chord) for px, pz in upper + lower[-2:0:-1]]
+def polygon_mask(upper, lower, chord: float, x_le: float, z_le: float):
+    """Mask of a closed section given as upper and lower surface points on a unit chord."""
+    pts = [(x_le + px * chord, z_le + pz * chord) for px, pz in list(upper) + list(lower)[-2:0:-1]]
     path = Path(pts)
 
     nose = np.array([x_le, z_le])
@@ -57,6 +57,10 @@ def airfoil(code: str, chord: float, x_le: float, z_le: float):
         inside |= np.hypot(*(flat - nose).T) <= snap
         return inside.reshape(np.shape(x))
     return mask
+
+
+def airfoil(code: str, chord: float, x_le: float, z_le: float):
+    return polygon_mask(*naca4(code, 80), chord, x_le, z_le)
 
 
 def union(*masks):

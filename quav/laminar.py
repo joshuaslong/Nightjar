@@ -26,8 +26,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .shapes import naca4
 from .sizing import RHO
+from .wing_thruster import section_surfaces
 
 NU = 1.5e-5           # kinematic viscosity of air, m^2/s
 N_CRIT = 9.0          # quiet free air; XFOIL's default
@@ -37,6 +37,8 @@ LAMBDA_SEPARATION = -0.09
 # XFOIL 6.99, NACA 4412, Re 142,000, Ncrit 9: start of laminar separation on the upper
 # surface (first negative skin friction), by angle of attack. Run by hand; a reference.
 XFOIL_SEPARATION = {3: 0.408, 4: 0.392}
+# The same for SD7037 (stored coordinates, 80 panels a side resampled by XFOIL).
+XFOIL_SEPARATION_SD7037 = {3: 0.448, 4: 0.377}
 
 
 @dataclass(frozen=True)
@@ -103,9 +105,9 @@ def analyse(wall: dict, chord: float, section: str = "4412", nu=NU,
     x, y, p = (np.asarray(wall[k], float) for k in ("x", "y", "p"))
     fx, fy = np.asarray(wall["fx"], float), np.asarray(wall["fy"], float)
     xc = np.clip(x / chord, 0.0, 1.0)
-    m_, p_ = int(section[0]) / 100.0, int(section[1]) / 10.0
-    camber = np.where(xc < p_, m_ / p_**2 * (2 * p_ * xc - xc**2),
-                      m_ / (1 - p_) ** 2 * (1 - 2 * p_ + 2 * p_ * xc - xc**2)) * chord
+    up, lo = section_surfaces(section, 200)
+    mid = 0.5 * (np.array([q[1] for q in up]) + np.array([q[1] for q in lo]))
+    camber = np.interp(xc, [q[0] for q in up], mid) * chord
     upper = y > camber
     # one contour: trailing edge along the lower surface to the nose, back along the upper
     order = np.concatenate([np.where(~upper)[0][np.argsort(-x[~upper])],
@@ -158,8 +160,10 @@ def footprint(wall: dict, chord: float, share: float = 0.9) -> float:
 
 
 def compare(runs, chord: float, gap_m: float, voltage_v: float, z_m: float = 0.0,
-            tag: str = "main", clean_tag: str = "main") -> dict:
+            tag: str = "main", clean_tag: str | None = None) -> dict:
     """Discharge on against off at the same angles of attack, averaged over those angles."""
+    from .ion_wind import CLEAN_FOR
+    clean_tag = clean_tag or CLEAN_FOR[tag]
     def pick(r):
         return (r["tag"] == tag and r["ion"] is not None and math.isclose(r["ion"][0], gap_m)
                 and math.isclose(r["ion"][2], voltage_v)
@@ -169,8 +173,8 @@ def compare(runs, chord: float, gap_m: float, voltage_v: float, z_m: float = 0.0
            if r["tag"] == clean_tag and r["ion"] is None and "wall" in r and r["alpha"] in on}
     if not on or set(on) != set(off):
         raise KeyError(f"no wall data for a {gap_m * 1000:g} mm gap at {voltage_v / 1e3:g} kV")
-    a_on = [analyse(on[a]["wall"], chord) for a in sorted(on)]
-    a_off = [analyse(off[a]["wall"], chord) for a in sorted(on)]
+    a_on = [analyse(on[a]["wall"], chord, on[a].get("section", "4412")) for a in sorted(on)]
+    a_off = [analyse(off[a]["wall"], chord, off[a].get("section", "4412")) for a in sorted(on)]
 
     def mean(results, surface, attr):
         return float(np.mean([getattr(r[surface], attr) for r in results]))

@@ -17,7 +17,8 @@ from .design import Design
 from .ead import (CONVERTER_EFFICIENCY, CONVERTER_KG_PER_KW, CONVERTER_MIN_KG, SPARKOVER_FIELD,
                   WIRE_CD)
 from .field2d import FieldResult, Grid, Wire, simulate
-from .shapes import airfoil, circle, naca4, union
+from .geometry import section_points
+from .shapes import circle, naca4, polygon_mask, union
 from .sizing import (AVIONICS_W, BATTERY_USABLE, RHO, level_drag_n, mass_breakdown,
                      stall_speed_ms)
 
@@ -65,9 +66,34 @@ def exposed_span_m(d: Design) -> float:
     return d.span_m - d.fuselage_dia_m
 
 
-def _distance_to_wing(chord: float, x: float, y: float) -> float:
+def section_surfaces(section: str, n: int = 80):
+    """Upper and lower surface points of a section on a unit chord, n intervals each,
+    cosine-spaced. Four-digit NACA codes are generated; named sections (for example
+    "sd7037") come from the stored coordinates, interpolated in the cosine variable so the
+    leading edge stays round."""
+    code = section.lower().removeprefix("naca")
+    if code.isdigit() and len(code) == 4:
+        return naca4(code, n)
+    from scipy.interpolate import PchipInterpolator
+    upper, lower = section_points(section)
+    theta = lambda pts: np.arccos(np.clip(1.0 - 2.0 * np.array([p[0] for p in pts]), -1.0, 1.0))
+    t = np.pi * np.arange(n + 1) / n
+    x = 0.5 * (1.0 - np.cos(t))
+    out = []
+    for pts in (upper, lower):
+        y = PchipInterpolator(theta(pts), [p[1] for p in pts])(t)
+        y[0] = y[-1] = 0.0
+        out.append(list(zip(x.tolist(), y.tolist())))
+    return out[0], out[1]
+
+
+def section_mask(section: str, chord: float):
+    return polygon_mask(*section_surfaces(section, 80), chord, 0.0, 0.0)
+
+
+def _distance_to_wing(chord: float, x: float, y: float, section: str = WING_SECTION) -> float:
     """Shortest distance from a point to the wing surface (dense polygon approximation)."""
-    upper, lower = naca4(WING_SECTION, 200)
+    upper, lower = section_surfaces(section, 200)
     pts = np.array(upper + lower) * chord
     return float(np.hypot(pts[:, 0] - x, pts[:, 1] - y).min())
 
@@ -79,11 +105,11 @@ def max_voltage(gap_m: float) -> float:
 
 def simulate_wing(d: Design, gap_m: float, z_m: float, voltage_v: float, v_ms: float,
                   h: float = 0.002, rear: tuple[float, float] | None = None,
-                  margin_m: float = MARGIN_M) -> WingRun:
+                  margin_m: float = MARGIN_M, section: str = WING_SECTION) -> WingRun:
     """One leading-edge stage. rear=(s, g) adds a second wire s behind the trailing
     edge with its own rod collector a further g behind that wire."""
     chord = d.mean_chord_m
-    mask = airfoil(WING_SECTION, chord, 0.0, 0.0)
+    mask = section_mask(section, chord)
     wires = [Wire(-gap_m, z_m, EMITTER_RADIUS_M, voltage_v)]
     x_max = chord
     if rear is not None:
@@ -99,7 +125,7 @@ def simulate_wing(d: Design, gap_m: float, z_m: float, voltage_v: float, v_ms: f
     cells = math.ceil(margin_m / h)
     grid = Grid(-gap_m - cells * h, -gap_m + math.ceil((x_max + gap_m + margin_m) / h) * h,
                 z_m - cells * h, z_m + cells * h, h)
-    gaps = [_distance_to_wing(chord, w.x, w.y) for w in wires]
+    gaps = [_distance_to_wing(chord, w.x, w.y, section) for w in wires]
     if rear is not None:
         gaps.append(rear[1])   # rear wire to its own collector
     run = WingRun(gap_m, z_m, voltage_v, v_ms, min(gaps),
