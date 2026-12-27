@@ -17,7 +17,7 @@ class Design:
     payload_power_w: float = 15.0
     payload_bay_mm: tuple[float, float, float] = (180.0, 90.0, 80.0)
     # Energy and propulsion
-    battery_wh: float = 150.0
+    battery_wh: float = 200.0
     battery_wh_per_kg: float = 200.0
     prop_dia_m: float = 0.40
     motor_max_w: float = 350.0
