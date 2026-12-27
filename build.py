@@ -18,6 +18,7 @@ from quav.ead import (CONVERTER_EFFICIENCY, CONVERTER_KG_PER_KW, CONVERTER_MIN_K
                       ead_performance, onset_voltage, peek_field)
 from quav.ead_search import BOUNDS, PUBLISHED, optimise, pareto
 from quav.prop import prop_report
+from quav import ion_wind
 from quav.field2d import EPS0, Grid, Wire, laplace_line_charges, simulate
 from quav.shapes import airfoil, half_plane_x, outside_circle
 from quav.sizing import (G, PROP_EFFICIENCY, level_drag_n, mass_breakdown, performance,
@@ -338,6 +339,113 @@ def _sweep_plot(path, curves, need_per_m, v):
     plt.close(fig)
 
 
+def _ion_wind_section(runs, rows, v, span, cruise, cruise_wind, capped, capped_wind, prop):
+    """Text and tables for the ion wind's effect on the wing (flow-simulation results)."""
+    cl = ion_wind.CRUISE_CL
+    data_v = runs[0]["v"]
+    worst = max(rows, key=lambda r: r.loss_fraction)
+    least = min(rows, key=lambda r: r.loss_fraction)
+    effect = _table(
+        ["Gap (mm)", "kV", "Ion thrust (N/m)", "Extra wing drag (N/m)", "Share of thrust lost",
+         "Lift gain at fixed angle"],
+        [(f"{r.gap_m * 1000:.0f}", f"{r.voltage_v / 1e3:.0f}", f"{r.thrust_n_per_m:.3f}",
+          f"{r.drag_delta_n_per_m:+.4f}", f"{r.loss_fraction:.1%}", f"{r.lift_gain_fraction:+.1%}")
+         for r in rows])
+    intro = (
+        "The field solution gives the force the ions put on the air, point by point. That force "
+        "was fed into a 2D flow simulation of the same wing section (OpenFOAM, steady RANS, "
+        "k-omega SST turbulence model, mesh resolved down to the wall), run with the discharge "
+        f"on and off at {data_v:.1f} m/s. The aircraft feels the electrostatic thrust on its "
+        "electrodes, which the tables above already count, plus the air's pressure and friction "
+        "on the wing skin. The ion wind can only change the second, so its effect is the change "
+        f"in wing drag at the same total lift (section lift coefficient {cl:.2f}, the cruise "
+        "value). Model output, not a measurement:")
+    summary = (
+        f"The ion wind costs between {least.loss_fraction:.0%} and {worst.loss_fraction:.0%} of "
+        "the ion thrust as extra wing drag. The reason is that the thrust is spread over a deep "
+        "layer of air: it speeds the flow over the wing up by a few percent, so the wing's "
+        "friction and pressure drag go up by a few percent too. The same faster flow gives a "
+        "little more lift at a fixed angle, so the aircraft flies at a slightly lower angle of "
+        "attack; that is already inside the equal-lift comparison and is not a separate gain. "
+        "No sign of the ion wind reducing drag (for example by re-energising the boundary "
+        "layer) appears at cruise, where the flow is attached anyway.")
+
+    def state(c):
+        if c.closes:
+            return (f"closes at about {c.voltage_v / 1e3:.0f} kV, {c.input_power_w:.0f} W, about "
+                    f"{c.endurance_min:.0f} minutes")
+        if c.too_heavy:
+            return "does not close (converter too heavy to fly at this speed)"
+        return f"does not close, short by {c.shortfall_n:.2f} N of {c.drag_n:.2f} N"
+    verdict = (
+        f"**With the ion wind included, ion-only cruise {state(cruise_wind)}**; without it, it "
+        f"{state(cruise)}. **Within 80 kV it {state(capped_wind)}**; without it, it "
+        f"{state(capped)}. The propeller aircraft manages about {prop.endurance_min:.0f} minutes "
+        f"at {prop.cruise_power_w:.0f} W. So the ion wind hurts the case slightly and does not "
+        "change the conclusion.")
+
+    def check(tag, label):
+        try:
+            r = ion_wind.interaction(runs, ion_wind.CHECK_GAP_M, ion_wind.CHECK_VOLTAGE_V, tag=tag)
+        except (KeyError, ValueError):
+            return (label, "run failed", "-", "-")
+        used = [x for x in runs if x["tag"] == tag and (x["ion"] is None or (
+            x["ion"][0] == ion_wind.CHECK_GAP_M and x["ion"][2] == ion_wind.CHECK_VOLTAGE_V))]
+        if any(x["unsteadiness"] > 0.02 * abs(x["drag_aero"]) for x in used):
+            label += " (did not settle to a steady flow; averaged, not relied on)"
+        return (label, f"{r.clean_drag_n_per_m / runs[0]['q']:.4f}",
+                f"{r.drag_delta_n_per_m:+.4f}", f"{r.loss_fraction:.1%}")
+    ref = ion_wind.interaction(runs, ion_wind.CHECK_GAP_M, ion_wind.CHECK_VOLTAGE_V)
+    checks = _table(
+        ["Variation", "Clean wing drag coefficient", "Extra wing drag (N/m)", "Share of thrust lost"],
+        [check("main", "As used above"),
+         check("fine", "Flow mesh 1.5 times finer in each direction"),
+         check("h2", "Ion force from a 2 mm field grid instead of 3 mm"),
+         check("nofill", "Ion force fading to zero in the last field-grid cell at the skin"),
+         check("lm", "Turbulence model with laminar-to-turbulent transition")])
+    est = [ion_wind.momentum_estimate(ref.thrust_n_per_m, data_v, ref.clean_drag_n_per_m, h)
+           for h in (0.30, 0.10)]
+    xf = ion_wind.XFOIL_CHECK
+    trust = [
+        f"Each row repeats the {ion_wind.CHECK_GAP_M * 1000:.0f} mm, "
+        f"{ion_wind.CHECK_VOLTAGE_V / 1e3:.0f} kV case with one thing changed. The rows show how "
+        "much the answer depends on numerical choices; they do not test the physics.",
+        f"- **Clean wing check:** the standard airfoil code XFOIL gives a drag coefficient of "
+        f"{xf['cd_tripped']:.4f} for this section at the same lift and Reynolds number "
+        f"({xf['reynolds']:,.0f}) with the boundary layer tripped near the nose, and "
+        f"{xf['cd_free']:.4f} with natural transition. The flow simulation used here is fully "
+        "turbulent and should be compared with the tripped figure.\n"
+        f"- **Momentum check:** if the thrust simply speeds up a layer of air 100 to 300 mm deep "
+        f"and the wing sits inside it, the extra drag would be {est[0]:.3f} to {est[1]:.3f} N/m. "
+        f"The simulation gives {ref.drag_delta_n_per_m:.3f} N/m. The layer depth is a guess, so "
+        "this only shows the simulation is of the expected size, and somewhat above it.\n"
+        "- **Published tests:** wind-tunnel work at Politecnico di Milano on a wire-and-airfoil "
+        "thruster (Trovato et al., J. Phys. D 58, 2025) found ion thrust nearly constant with "
+        "air speed up to 12 m/s and treated collector drag as a separate, additive term, which "
+        "is the structure this result supports. Tests of corona actuators on a NACA 0015 wing "
+        "(Belan and Messanelli, J. Electrostatics 85, 2017) found lift and drag changes that "
+        "were negligible at small angles and visible only near stall. Neither is a direct "
+        "check of this geometry.",
+        "What remains assumed or not modelled:\n"
+        "- **Laminar flow:** both flow states are fully turbulent. If the real clean wing kept "
+        "laminar flow over part of its surface and the discharge destroyed it, the penalty "
+        f"would be larger, by up to {(xf['cd_tripped'] - xf['cd_free']) * runs[0]['q'] * span:.2f} N "
+        "over the span on XFOIL's figures. The aircraft's drag budget (zero-lift drag "
+        "coefficient 0.022) does not rely on laminar flow, so this is a risk to a better-than-"
+        "budget wing, not to the numbers above.\n"
+        "- **One-way coupling:** the changed airflow does not feed back on the discharge. Ions "
+        "drift at 100 m/s or more and the ion wind changes the air speed by well under 1 m/s.\n"
+        "- **Near the skin:** the field grid is coarser than the boundary layer, so how the ion "
+        "force is distributed in the last few millimetres above the skin is interpolated, not "
+        "resolved. The fourth row of the table tries one alternative and sees no change; it does "
+        "not cover every possibility.\n"
+        "- **Strip theory:** the 2D result is multiplied by the exposed span. Tips, the fuselage "
+        "junction and taper are not modelled.\n"
+        "- **Stall:** only cruise angles were simulated. Any effect on maximum lift or stall, "
+        "where published tests see the largest changes, is not covered."]
+    return [intro, summary, verdict] + trust, {"effect": effect, "checks": checks}
+
+
 def _curve(runs, max_v=math.inf):
     return [(r.voltage_v, r.net_thrust_n_per_m, r.power_w_per_m)
             for r in runs if r.voltage_v <= max_v * 1.0001]
@@ -395,6 +503,16 @@ def wing_study(outdir, d: Design, h: float = 0.006, margin_m: float = 0.9) -> di
         raise RuntimeError("no wing-thruster run was usable; nothing to report")
     gap, gap_capped = _best(cruises), _best(capped)
     cruise, cruise_capped = cruises[gap], capped[gap_capped]
+
+    # 2b. the same closure with the ion wind's extra wing drag taken off the thrust
+    wind_runs = ion_wind.load_runs()
+    wind_rows = ion_wind.table(wind_runs)
+    wind = {g: ion_cruise(base, ion_wind.with_ion_wind(_curve(curves[g]), g, wind_rows), v)
+            for g in cruises}
+    wind_capped = {g: ion_cruise(base, ion_wind.with_ion_wind(
+        _curve(curves[g], PRACTICAL_MAX_V), g, wind_rows), v) for g in capped}
+    gap_wind, gap_wind_capped = _best(wind), _best(wind_capped)
+    cruise_wind, cruise_wind_capped = wind[gap_wind], wind_capped[gap_wind_capped]
     top = curves[gap][-1]
     # operating point: the first simulated voltage at or above the closing voltage
     op = next((r for r in curves[gap] if cruise.closes and r.voltage_v >= cruise.voltage_v), top)
@@ -494,6 +612,11 @@ def wing_study(outdir, d: Design, h: float = 0.006, margin_m: float = 0.9) -> di
     variant_rows.append(("Propeller aircraft (baseline)", f"{prop.mass_kg:.2f}", "-",
                          f"yes, about {prop.endurance_min:.0f} min at {prop.cruise_power_w:.0f} W"))
 
+    wind_text, wind_tables = _ion_wind_section(wind_runs, wind_rows, v, span, cruise, cruise_wind,
+                                                cruise_capped, cruise_wind_capped, prop)
+    wind_cruise_rows = [cruise_row(f"{g * 1000:.0f} mm gap", c) for g, c in wind.items()]
+    wind_capped_rows = [cruise_row(f"{g * 1000:.0f} mm gap", c) for g, c in wind_capped.items()]
+
     verdict = "closes" if cruise.closes else "does not close"
     verdict_capped = "closes" if cruise_capped.closes else "does not close"
     if cruise.closes:
@@ -557,8 +680,9 @@ def wing_study(outdir, d: Design, h: float = 0.006, margin_m: float = 0.9) -> di
         "## Assumptions",
         f"- **Launch:** a boosted launch (bungee or catapult) delivers the aircraft to "
         f"{v:.1f} m/s at height. The motor and propeller are removed.\n"
-        "- **Airflow:** the free stream is uniform. The ion wind blowing onto and over the wing "
-        "is not modelled; it could add drag or change lift, and is the largest unknown here.\n"
+        "- **Airflow:** the field solution assumes a uniform free stream. The ion wind's effect "
+        "on the wing is then added from a separate 2D flow simulation (see Ion wind on the "
+        "wing). Tip and other 3D effects, unsteady flow and stall behaviour are not modelled.\n"
         f"- **Electronics:** converter at {CONVERTER_KG_PER_KW} kg/kW (minimum "
         f"{CONVERTER_MIN_KG} kg) and {CONVERTER_EFFICIENCY:.0%} efficient, both unproven at "
         "these voltages.\n"
@@ -581,6 +705,18 @@ def wing_study(outdir, d: Design, h: float = 0.006, margin_m: float = 0.9) -> di
         _table(["Layout", "Closes", "kV", "Input power (W)", "Converter (g)",
                 "All-up mass (kg)", "Endurance (min)"], capped_rows),
         capped_text,
+        "Both tables above leave the ion wind's effect on the wing out. The next section adds it.",
+        "## Ion wind on the wing",
+        *wind_text[:1], wind_tables["effect"], *wind_text[1:2],
+        "Cruise closure with that extra drag included, up to the arcing margin:",
+        _table(["Layout", "Closes", "kV", "Input power (W)", "Converter (g)",
+                "All-up mass (kg)", "Endurance (min)"], wind_cruise_rows),
+        "And limited to 80 kV:",
+        _table(["Layout", "Closes", "kV", "Input power (W)", "Converter (g)",
+                "All-up mass (kg)", "Endurance (min)"], wind_capped_rows),
+        *wind_text[2:3],
+        "### How far to trust it",
+        wind_tables["checks"], *wind_text[3:],
         "## Trailing stage",
         f"A second wire behind the trailing edge with its own rod collector, at "
         f"{op.voltage_v / 1e3:.0f} kV, compared with the leading-edge stage alone:",
@@ -593,14 +729,16 @@ def wing_study(outdir, d: Design, h: float = 0.006, margin_m: float = 0.9) -> di
         _table(["Change", "All-up mass (kg)", "Converter (g)", "Holds cruise"], variant_rows),
         "## What this does and does not show",
         "It shows how much electrostatic thrust and power a wing-as-collector layout gives, "
-        "and where the wire belongs. It does not show that the aircraft would fly on it: the "
-        "aerodynamic effect of the ion wind on the wing, the real converter mass, arcing "
+        "where the wire belongs, and a first estimate of what the ion wind does to the wing. It "
+        "does not show that the aircraft would fly on it: the real converter mass, arcing "
         "margins in humid air, and insulating this voltage on a small airframe all need "
         "bench and wind-tunnel work. Either way the cost is plain: several times the power "
         "and a fraction of the endurance of the propeller.",
     ]) + "\n"
     (out / "wing_ion_report.md").write_text(report)
-    return {"validation": validation, "runs": runs, "cruise": cruise,
+    return {"cruise_wind": cruise_wind, "cruise_wind_capped": cruise_wind_capped,
+            "ion_wind": wind_rows,
+            "validation": validation, "runs": runs, "cruise": cruise,
             "cruise_capped": cruise_capped, "gap_m": gap, "gap_capped_m": gap_capped,
             "speed_ms": v, "rear": rear, "rear_cruise": rear_cruise, "variants": variants,
             "sensitivity": sensitivity, "climb_ms": climb, "best_z": best_z,
