@@ -78,7 +78,7 @@ def test_ion_assist_stretches_the_glide_but_costs_power():
     assert assist.sink_ms < 0.3 * glide.sink_ms
     assert assist.quiet_min_height > 3 * glide.quiet_min_height
     assert assist.battery_w > 10 * glide.battery_w
-    assert 0.7 < assist.ion_thrust_n / assist.drag_n < 0.9   # does not hold level at 80 kV
+    assert 0.7 < assist.ion_thrust_n / assist.drag_n < 1.0   # does not hold level at 80 kV
 
 
 def test_level_ion_needs_the_wide_gap_and_over_100_kv():

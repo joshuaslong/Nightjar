@@ -10,14 +10,11 @@ from cadquery import Vector
 
 from .design import Design
 from .ead import COLLECTOR_CHORD_M, EadGeometry
-from .shapes import naca4
+from .geometry import (TAIL_ASPECT, TAIL_TAPER, TAIL_VOLUME_H, TAIL_VOLUME_V,  # noqa: F401
+                       fuselage_radius, section_points, tail_panel_dims)
 
 ROOT = "quiet_uav"
 WING_DIHEDRAL_DEG = 2.0
-TAIL_VOLUME_H = 0.50
-TAIL_VOLUME_V = 0.03
-TAIL_TAPER = 0.65
-TAIL_ASPECT = 3.0          # per panel
 ION_DROP_MIN_MM = 60.0     # least clearance between wing underside and electrodes
 ION_INBOARD_MM = 200.0
 EMITTER_DRAWN_DIA_MM = 1.0  # real wire is far thinner; drawn at 1 mm to be visible
@@ -30,7 +27,7 @@ COLOURS = {
 
 
 def _section(code: str, chord: float, x_le: float, y: float, z: float) -> cq.Wire:
-    upper, lower = naca4(code)
+    upper, lower = section_points(code)
     to3d = lambda pts: [Vector(x_le + px * chord, y, z + pz * chord) for px, pz in pts]
     return cq.Wire.assembleEdges([cq.Edge.makeSpline(to3d(upper)),
                                   cq.Edge.makeSpline(to3d(lower))])
@@ -45,33 +42,6 @@ def _panel(code: str, root_chord: float, tip_chord: float, length: float,
     return solid.rotate(Vector(0, 0, z), Vector(1, 0, z), dihedral_deg)
 
 
-def fuselage_radius(x: float, length: float, radius: float) -> float:
-    """Pod-and-boom profile: rounded nose, constant pod, cosine taper, slim boom."""
-    nose, pod_end, boom_start = 0.09 * length, 0.42 * length, 0.62 * length
-    boom_r, end_r = 0.22 * radius, 0.15 * radius
-    if x < nose:
-        return radius * math.sqrt(max(0.0, 1 - ((nose - x) / nose) ** 2))
-    if x < pod_end:
-        return radius
-    if x < boom_start:
-        f = (x - pod_end) / (boom_start - pod_end)
-        return boom_r + (radius - boom_r) * 0.5 * (1 + math.cos(math.pi * f))
-    return boom_r + (end_r - boom_r) * (x - boom_start) / (length - boom_start)
-
-
-def tail_panel_dims(d: Design) -> dict:
-    """V-tail sized from horizontal and vertical tail volume coefficients."""
-    s_h = TAIL_VOLUME_H * d.wing_area_m2 * d.mean_chord_m / d.tail_arm_m
-    s_v = TAIL_VOLUME_V * d.wing_area_m2 * d.span_m / d.tail_arm_m
-    panel_area = (s_h + s_v) / 2.0
-    length = math.sqrt(panel_area * TAIL_ASPECT)
-    mean = panel_area / length
-    root = 2 * mean / (1 + TAIL_TAPER)
-    return {"dihedral_deg": math.degrees(math.atan(math.sqrt(s_v / s_h))),
-            "length_mm": length * 1000, "root_mm": root * 1000,
-            "tip_mm": root * TAIL_TAPER * 1000, "area_m2": 2 * panel_area}
-
-
 def layout(d: Design) -> dict:
     tail = tail_panel_dims(d)
     length = d.fuselage_len_m * 1000
@@ -84,7 +54,8 @@ def layout(d: Design) -> dict:
 def _fuselage(d: Design, lay: dict) -> cq.Shape:
     n = 80
     pts = [(lay["length"] * i / n, fuselage_radius(lay["length"] * i / n, lay["length"],
-                                                    lay["radius"])) for i in range(1, n + 1)]
+                                                    lay["radius"], d.pod_end_frac,
+                                                    d.boom_start_frac)) for i in range(1, n + 1)]
     profile = (cq.Workplane("XY").moveTo(0, 0).spline(pts, includeCurrent=True)
                .lineTo(lay["length"], 0).close())
     return profile.revolve(360, (0, 0, 0), (1, 0, 0)).val()
@@ -143,10 +114,10 @@ def build_airframe(d: Design, ion: EadGeometry | None) -> cq.Assembly:
     half_span = d.span_m * 500
     bay = _payload_bay(d, lay)
     fuselage = _fuselage(d, lay).cut(bay)
-    wing_r = _panel("4412", d.root_chord_m * 1000, d.tip_chord_m * 1000, half_span,
+    wing_r = _panel(d.wing_section, d.root_chord_m * 1000, d.tip_chord_m * 1000, half_span,
                     lay["wing_qc_x"], lay["wing_z"], WING_DIHEDRAL_DEG)
     t = lay["tail"]
-    tail_r = _panel("0009", t["root_mm"], t["tip_mm"], t["length_mm"],
+    tail_r = _panel(d.tail_section, t["root_mm"], t["tip_mm"], t["length_mm"],
                     lay["tail_qc_x"], 0.0, t["dihedral_deg"])
     prop = cq.Solid.makeCylinder(d.prop_dia_m * 500, 4, Vector(-12, 0, 0), Vector(1, 0, 0))
     parts = {

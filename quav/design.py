@@ -27,8 +27,15 @@ class Design:
     ion_stages: int = 2
     # Aerodynamics
     cl_max: float = 1.2
-    cd0: float = 0.022
-    oswald: float = 0.85
+    cd0: float = 0.0136    # parabolic fit to the build-up in quav.drag; see fit_parabolic()
+    oswald: float = 0.678  # same fit: includes the section's own drag rise with lift
+    # Outer shape as the drag build-up sees it (quav.drag)
+    wing_section: str = "sd7037"
+    tail_section: str = "ht14"
+    pod_end_frac: float = 0.42     # where the pod starts to taper, share of fuselage length
+    boom_start_frac: float = 0.80  # where the taper has reached the boom
+    junction_fillets: bool = True
+    excrescence_fraction: float = 0.05  # gaps, horns, pushrods, seams, pitot: share of skin drag
 
     @property
     def wing_area_m2(self) -> float:

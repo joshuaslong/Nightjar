@@ -12,6 +12,7 @@ from scipy.optimize import brentq
 
 from quav.cad import build_airframe, export_step, ion_drop_mm, tail_panel_dims
 from quav.design import Design
+from quav import drag_report
 from quav.drawing import three_view
 from quav.ead import (CONVERTER_EFFICIENCY, CONVERTER_KG_PER_KW, CONVERTER_MIN_KG,
                       ION_MOBILITY, SPARKOVER_FIELD, EadGeometry, default_stage_pitch,
@@ -896,6 +897,8 @@ def main(outdir="out", d: Design | None = None, include_wing: bool = True) -> No
         _sizing_report(d, clean, loaded, fitted.result, ion_mass, prop_report(no_ion, clean)))
     (out / "ead_report.md").write_text(_ead_report(d, v, results, fitted))
     _plots(out, d, v)
+    (out / "drag_report.md").write_text(drag_report.report(no_ion))
+    drag_report.plot(out / "drag_breakdown.png", no_ion)
 
     full = build_airframe(d, fitted.geometry if d.ion_module else None)
     export_step(full, str(out / "airframe.step"))
