@@ -1,0 +1,257 @@
+"""N-001 concept geometry (millimetres) and its three-view drawing.
+
+Same conventions as quav.cad: x aft from the nose, y right, z up. Concept-level
+solids only. The fuselage is a solid body with the battery, avionics and camera
+volumes cut out; the wing is three solid panels with the solar cells as thin
+plates on top.
+"""
+import datetime
+import math
+
+import cadquery as cq
+from cadquery import Compound, Vector
+
+from . import n001 as N
+from .cad import _fuselage, _panel, _section, layout
+from .drawing import _dim_h, _dim_v, _project
+from .geometry import section_points
+
+ROOT = "n001"
+CELL_THICKNESS_MM = 0.6
+COLOURS = {
+    "fuselage": (0.80, 0.82, 0.85), "wing_centre": (0.92, 0.92, 0.94),
+    "wing_tip_right": (0.92, 0.92, 0.94), "wing_tip_left": (0.92, 0.92, 0.94),
+    "tail": (0.92, 0.92, 0.94), "solar_cells": (0.08, 0.12, 0.35),
+    "prop_disc": (0.3, 0.3, 0.3, 0.2), "prop_folded": (0.15, 0.15, 0.15),
+    "camera": (0.1, 0.1, 0.1), "battery": (0.9, 0.55, 0.1, 0.6),
+    "avionics": (0.2, 0.6, 0.9, 0.6), "skid": (0.3, 0.3, 0.3), "launch_hook": (0.8, 0.2, 0.1),
+}
+
+
+def _upper(code: str, frac: float) -> tuple[float, float]:
+    """Height and slope of the upper surface at a chord fraction, per unit chord."""
+    upper, _ = section_points(code)
+    for (x0, z0), (x1, z1) in zip(upper, upper[1:]):
+        if x0 <= frac <= x1:
+            slope = (z1 - z0) / (x1 - x0)
+            return z0 + slope * (frac - x0), slope
+    raise ValueError(f"chord fraction {frac} is off the section")
+
+
+def _wing_strip(d, lay, y0: float, y1: float) -> cq.Shape:
+    c0, c1 = N.chord_at(d, y0 / 1000) * 1000, N.chord_at(d, y1 / 1000) * 1000
+    qc, z = lay["wing_qc_x"], lay["wing_z"]
+    return cq.Solid.makeLoft([_section(d.wing_section, c0, qc - 0.25 * c0, y0, z),
+                              _section(d.wing_section, c1, qc - 0.25 * c1, y1, z)])
+
+
+def _tilt(shape: cq.Shape, lay, joint_mm: float) -> cq.Shape:
+    """Rotate an outer-panel shape up about the panel joint."""
+    z = lay["wing_z"]
+    return shape.rotate(Vector(0, joint_mm, z), Vector(1, joint_mm, z), N.TIP_DIHEDRAL_DEG)
+
+
+def _cells(c: N.Concept, lay) -> tuple[cq.Shape, cq.Shape]:
+    """Cell plates on the right half, split into (centre panel, tip panel)."""
+    d = c.design
+    joint = N.joint_y_m(d) * 1000
+    strip, span = N.CELL_STRIP_M * 1000, N.CELL_SPAN_M * 1000
+    centre, tip = [], []
+    for cell in c.cells:
+        if cell.y_m < 0:
+            continue
+        chord = cell.chord_m * 1000
+        frac_mid = cell.x_frac + 0.5 * strip / chord
+        height, slope = _upper(d.wing_section, frac_mid)
+        x_mid = lay["wing_qc_x"] - 0.25 * chord + frac_mid * chord
+        z_mid = lay["wing_z"] + height * chord + CELL_THICKNESS_MM
+        box = cq.Solid.makeBox(strip, span, CELL_THICKNESS_MM,
+                               Vector(-strip / 2, 0, -CELL_THICKNESS_MM / 2))
+        box = box.rotate(Vector(0, 0, 0), Vector(0, 1, 0), -math.degrees(math.atan(slope)))
+        box = box.translate(Vector(x_mid, cell.y_m * 1000, z_mid))
+        (centre if cell.panel == "centre" else tip).append(box)
+    return Compound.makeCompound(centre), _tilt(Compound.makeCompound(tip), lay, joint)
+
+
+def _folded_blades(d, r: float) -> cq.Shape:
+    """Two blades folded back along the nose, one each side."""
+    length = d.prop_dia_m * 500
+    blades = [cq.Solid.makeBox(length - 25, 4, 38, Vector(35, side * (r + 4) - 2, -19))
+              for side in (1, -1)]
+    return Compound.makeCompound(blades)
+
+
+def build(c: N.Concept) -> cq.Assembly:
+    d, lay = c.design, layout(c.design)
+    st = c.balance["stations"]
+    ry, r = N.POD_WIDTH_M * 500, N.POD_DEPTH_M * 500     # half width; half depth, used as r below
+    joint, half = N.joint_y_m(d) * 1000, d.span_m * 500
+    pack = N.battery_pack_dims()
+    b0 = c.balance["battery_span_m"][0] * 1000
+    bw, bh = pack["width_m"] * 1000, pack["height_m"] * 1000
+    battery = cq.Solid.makeBox(pack["length_m"] * 1000, bw, bh, Vector(b0, -bw / 2, 20 - bh))
+    av_x = st["nose_end"] * 1000 + 10
+    avionics = cq.Solid.makeBox(100, 80, 45, Vector(av_x, -40, -10))
+    cam_x, cam_r = st["camera"] * 1000, N.CAMERA_WIDTH_M * 500
+    well_top = -r + (N.CAMERA_HEIGHT_M - N.CAMERA_BALL_BELOW_M + N.CAMERA_STROKE_M) * 1000 + 3
+    well = (cq.Solid.makeCylinder(cam_r + 5, r + 5 + 20, Vector(cam_x, 0, -r - 5), Vector(0, 0, 1))
+            .fuse(cq.Solid.makeCylinder(cam_r * 0.8, well_top - 20, Vector(cam_x, 0, 20), Vector(0, 0, 1))))
+    ball_z = -r - N.CAMERA_BALL_BELOW_M * 1000 + cam_r
+    camera = Compound.makeCompound([
+        cq.Solid.makeSphere(cam_r, Vector(cam_x, 0, ball_z), angleDegrees1=-90, angleDegrees2=90),
+        cq.Solid.makeCylinder(cam_r * 0.8, N.CAMERA_HEIGHT_M * 1000 - 2 * cam_r,
+                              Vector(cam_x, 0, ball_z + cam_r * 0.6), Vector(0, 0, 1))])
+    # The drag and mass sums use a round body of the same girth; here it is squeezed to the
+    # real oval. The tail boom is squeezed with it, which is harmless at this level.
+    oval = cq.Matrix([[1, 0, 0, 0], [0, ry / lay["radius"], 0, 0], [0, 0, r / lay["radius"], 0]])
+    fuselage = _fuselage(d, lay).transformGeometry(oval).cut(battery).cut(avionics).cut(well)
+    centre_r = _wing_strip(d, lay, 0.0, joint)
+    tip_r = _tilt(_wing_strip(d, lay, joint, half), lay, joint)
+    cells_centre, cells_tip = _cells(c, lay)
+    t = lay["tail"]
+    tail_r = _panel(d.tail_section, t["root_mm"], t["tip_mm"], t["length_mm"],
+                    lay["tail_qc_x"], 0.0, t["dihedral_deg"])
+    skid_x = cam_x - cam_r - 260
+    skid = Compound.makeCompound([cq.Solid.makeBox(250, 8, N.SKID_DEPTH_M * 1000 + 8, Vector(skid_x, side * 35 - 4,
+                                                                              -r - N.SKID_DEPTH_M * 1000))
+                                  for side in (1, -1)])
+    parts = {
+        "fuselage": fuselage,
+        "wing_centre": Compound.makeCompound([centre_r, centre_r.mirror("XZ")]),
+        "wing_tip_right": tip_r,
+        "wing_tip_left": tip_r.mirror("XZ"),
+        "tail": Compound.makeCompound([tail_r, tail_r.mirror("XZ")]),
+        "solar_cells": Compound.makeCompound([cells_centre, cells_centre.mirror("XZ"),
+                                              cells_tip, cells_tip.mirror("XZ")]),
+        "prop_disc": cq.Solid.makeCylinder(d.prop_dia_m * 500, 4, Vector(-12, 0, 0), Vector(1, 0, 0)),
+        "prop_folded": _folded_blades(d, ry),
+        "camera": camera,
+        "battery": battery,
+        "avionics": avionics,
+        "skid": skid,
+    }
+    if N.LAUNCH_METHOD != "hand":      # open hook for the bungee ring, ahead of the balance point
+        hook_x = c.balance["cg_x_m"] * 1000 - N.HOOK_AHEAD_OF_CG_M * 1000
+        parts["launch_hook"] = cq.Solid.makeBox(30, 6, 22, Vector(hook_x - 15, -3, -r - 14))
+    asm = cq.Assembly(name=ROOT)
+    for name, shape in parts.items():
+        asm.add(cq.Workplane("XY").newObject([shape]), name=name, color=cq.Color(*COLOURS[name]))
+    return asm
+
+
+def part_names(asm: cq.Assembly) -> list[str]:
+    return [n for n in asm.objects if n != ROOT]
+
+
+# --- Drawing -----------------------------------------------------------------------------
+PAGE_W, PAGE_H = 1800, 2310
+SCALE = 0.44   # pixels per millimetre
+ISO = (-0.55, -0.60, 0.58)
+VIEWS = {   # name: (view normal toward the viewer, page-right direction, centre x, centre y)
+    "Top view": ((0, 0, 1), (0, 1, 0), 900, 510),
+    "Front view": ((-1, 0, 0), (0, 1, 0), 900, 1160),
+    "Side view": ((0, -1, 0), (1, 0, 0), 480, 1650),
+}
+OUTLINE = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left", "tail", "prop_disc",
+           "prop_folded", "camera", "skid", "launch_hook")
+INSIDE = ("battery", "avionics")
+
+
+def three_view(asm: cq.Assembly, c: N.Concept, path: str) -> None:
+    d = c.design
+    shape = lambda name: asm.objects[name].obj.val()
+    body = Compound.makeCompound([shape(n) for n in OUTLINE])
+    inside = Compound.makeCompound([shape(n) for n in INSIDE])
+    cells = shape("solar_cells")
+    out, boxes, tfs = [], {}, {}
+    for label, (normal, xdir, cx, cy) in VIEWS.items():
+        paths, bb = _project(body, normal, xdir)
+        mx, my = (bb.xmin + bb.xmax) / 2, (bb.ymin + bb.ymax) / 2
+        tf = f'translate({cx},{cy}) scale({SCALE},-{SCALE}) translate({-mx:.3f},{-my:.3f})'
+        tfs[label] = (cx, cy, mx, my)
+        out.append(f'<g transform="{tf}" class="geo">' + "".join(f'<path d="{p}"/>' for p in paths) + "</g>")
+        extra = [("bay", inside)] + ([("cell", cells)] if label == "Top view" else [])
+        for cls, comp in extra:
+            more, _ = _project(comp, normal, xdir)
+            out.append(f'<g transform="{tf}" class="{cls}">' + "".join(f'<path d="{p}"/>' for p in more) + "</g>")
+        w, h = bb.xlen * SCALE, bb.ylen * SCALE
+        boxes[label] = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, bb)
+        out.append(f'<text x="{cx - w / 2:.1f}" y="{cy - h / 2 - 26:.1f}" class="label">{label}</text>')
+
+    def at(label, u, v):   # model coordinates in a view's plane -> page
+        cx, cy, mx, my = tfs[label]
+        return cx + SCALE * (u - mx), cy - SCALE * (v - my)
+
+    x1, y1, x2, y2, bb = boxes["Front view"]
+    out.append(_dim_h(x1, x2, y2 + 34, f"{round(bb.xlen)} span over the raised tips"))
+    joint = N.joint_y_m(d) * 1000
+    jx1, _ = at("Front view", -joint, 0)
+    jx2, _ = at("Front view", joint, 0)
+    out.append(_dim_h(jx1, jx2, y2 + 70, f"{round(2 * joint)} centre panel"))
+    x1, y1, x2, y2, bb = boxes["Top view"]
+    out.append(_dim_v(x2 + 25, y1, y2, f"{round(bb.ylen)}"))
+    x1, y1, x2, y2, bb = boxes["Side view"]
+    out.append(_dim_h(x1, x2, y2 + 34, f"{round(bb.xlen)}"))
+    out.append(_dim_v(x2 + 25, y1, y2, f"{round(bb.ylen)}"))
+
+    st = c.balance["stations"]
+    r = N.POD_DEPTH_M * 500
+    notes = [("camera ball, lowered", st["camera"] * 1000, -r - N.CAMERA_BALL_BELOW_M * 1000, 0, 78),
+             ("battery", c.balance["battery_x_m"] * 1000, -r, 70, 110),
+             ("folded blades", 200, 19, 50, -60),
+             (f"propeller {round(d.prop_dia_m * 1000)}", 0, d.prop_dia_m * 400, 30, 12)]
+    for text, x, z, dx, dy in notes:
+        px, py = at("Side view", x, z)
+        out.append(f'<path d="M{px:.1f},{py:.1f} L{px + dx:.1f},{py + dy:.1f}" class="dim"/>'
+                   f'<text x="{px + dx + 4:.1f}" y="{py + dy + (14 if dy > 0 else -4):.1f}" '
+                   f'class="dimtext">{text}</text>')
+    cgx, cgy = at("Side view", c.balance["cg_x_m"] * 1000, 0)
+    out.append(f'<circle cx="{cgx:.1f}" cy="{cgy:.1f}" r="6" class="dim"/>'
+               f'<path d="M{cgx - 9:.1f},{cgy:.1f} h18 M{cgx:.1f},{cgy - 9:.1f} v18" class="dim"/>'
+               f'<text x="{cgx + 10:.1f}" y="{cgy - 10:.1f}" class="dimtext">CG</text>')
+
+    # pictorial view
+    iso_body, bb = _project(Compound.makeCompound([shape(n) for n in OUTLINE if n != "prop_disc"]),
+                            ISO, (0.74, -0.67, 0))
+    iso_cells, _ = _project(cells, ISO, (0.74, -0.67, 0))
+    s2 = 0.30
+    mx, my = (bb.xmin + bb.xmax) / 2, (bb.ymin + bb.ymax) / 2
+    tf = f'translate(1340,1690) scale({s2},-{s2}) translate({-mx:.3f},{-my:.3f})'
+    out.append(f'<g transform="{tf}" class="geo">' + "".join(f'<path d="{p}"/>' for p in iso_body) + "</g>")
+    out.append(f'<g transform="{tf}" class="cell">' + "".join(f'<path d="{p}"/>' for p in iso_cells) + "</g>")
+
+    wires = N.strings(c.cells)
+    title = [
+        "N-001 solar observation aircraft: concept three-view",
+        f"Date {datetime.date.today().isoformat()}   Dimensions in mm",
+        f"All-up mass {c.mass_kg:.2f} kg   Wing area {d.wing_area_m2:.3f} m2   Aspect ratio {d.aspect_ratio:g}",
+        f"Blue: {len(c.cells)} solar cell strips of 125 x {N.CELL_STRIP_M * 1000:.1f} mm "
+        f"({wires['centre']['cells']} centre, {wires['right tip']['cells']} each tip)",
+        "Dashed: battery and avionics inside the pod. Circle: centre of gravity.",
+        "Wing comes apart at the two joints. Propeller shown as its disc and folded.",
+        "Unarmed; camera payload only. Concept geometry, not for manufacture.",
+    ]
+    tx, ty = 75, 2040
+    out.append(f'<rect x="{tx - 15}" y="{ty - 30}" width="700" height="250" class="frame"/>')
+    for i, line in enumerate(title):
+        out.append(f'<text x="{tx}" y="{ty + i * 26}" class="{"title" if i == 0 else "note"}">{line}</text>')
+    bar = 500 * SCALE
+    out.append(f'<path d="M{tx},{ty + 195} h{bar} M{tx},{ty + 189} v12 M{tx + bar},{ty + 189} v12" class="dim"/>'
+               f'<text x="{tx + bar + 10}" y="{ty + 200}" class="dimtext">500 mm</text>')
+
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{PAGE_W}" height="{PAGE_H}" '
+           f'viewBox="0 0 {PAGE_W} {PAGE_H}">'
+           '<style>.geo path{stroke:#111;stroke-width:1.5;fill:none;vector-effect:non-scaling-stroke}'
+           '.cell path{stroke:#1d3f9a;stroke-width:0.8;fill:none;vector-effect:non-scaling-stroke}'
+           '.bay path{stroke:#b3541e;stroke-width:1.3;fill:none;stroke-dasharray:6 4;'
+           'vector-effect:non-scaling-stroke}'
+           '.dim{stroke:#555;stroke-width:1;fill:none}'
+           '.frame{stroke:#111;stroke-width:1.2;fill:none}'
+           'text{font-family:Helvetica,Arial,sans-serif;fill:#111}'
+           '.label{font-size:20px;font-weight:bold}.title{font-size:21px;font-weight:bold}'
+           '.note,.dimtext{font-size:15px}</style>'
+           f'<rect width="{PAGE_W}" height="{PAGE_H}" fill="#fff"/>'
+           f'<rect x="10" y="10" width="{PAGE_W - 20}" height="{PAGE_H - 20}" class="frame"/>'
+           + "".join(out) + "</svg>")
+    with open(path, "w") as f:
+        f.write(svg)
