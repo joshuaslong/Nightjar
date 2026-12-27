@@ -1,4 +1,4 @@
-"""NJ-2 concept geometry (millimetres) and its three-view drawing.
+"""N-001 concept geometry (millimetres) and its three-view drawing.
 
 Same conventions as quav.cad: x aft from the nose, y right, z up. Concept-level
 solids only. The fuselage is a solid body with the battery, avionics and camera
@@ -11,12 +11,12 @@ import math
 import cadquery as cq
 from cadquery import Compound, Vector
 
-from . import nj2 as N
+from . import n001 as N
 from .cad import _fuselage, _panel, _section, layout
 from .drawing import _dim_h, _dim_v, _project
 from .geometry import section_points
 
-ROOT = "nj2"
+ROOT = "n001"
 CELL_THICKNESS_MM = 0.6
 COLOURS = {
     "fuselage": (0.80, 0.82, 0.85), "wing_centre": (0.92, 0.92, 0.94),
@@ -214,7 +214,7 @@ def three_view(asm: cq.Assembly, c: N.Concept, path: str) -> None:
 
     wires = N.strings(c.cells)
     title = [
-        "NJ-2 solar observation aircraft: concept three-view",
+        "N-001 solar observation aircraft: concept three-view",
         f"Date {datetime.date.today().isoformat()}   Dimensions in mm",
         f"All-up mass {c.mass_kg:.2f} kg   Wing area {d.wing_area_m2:.3f} m2   Aspect ratio {d.aspect_ratio:g}",
         f"Blue: {len(c.cells)} solar cell strips of 125 x {N.CELL_STRIP_M * 1000:.1f} mm "

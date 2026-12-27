@@ -1,4 +1,4 @@
-"""NJ-2: first concept design of the 1 kg-camera solar observation aircraft.
+"""N-001: first concept design of the 1 kg-camera solar observation aircraft.
 
 quav.patrol sized this aircraft from fractions (35 % structure, 35 % battery,
 65 % of the wing under cells). This module replaces the fractions with a list
@@ -10,7 +10,7 @@ more than the fractions said.
 An unarmed observation aircraft: the only payload is a camera. Everything here
 is model output at sea-level density; nothing has been built or measured.
 Values marked "assumed" are judgement, values marked "published" come from the
-maker's data sheet (see docs/2026-12-27-nj2-concept.md for the links).
+maker's data sheet (see docs/2026-12-27-n001-concept.md for the links).
 """
 import math
 from dataclasses import dataclass, replace
@@ -435,7 +435,7 @@ def concept(tol_kg: float = 1e-4, **design_over) -> Concept:
             break
         mass = new_mass
     else:
-        raise ValueError("NJ-2 mass loop did not converge")
+        raise ValueError("N-001 mass loop did not converge")
     mass = new_mass            # what the listed parts weigh; the wing was sized for this or a hair more
     drag_n = level_drag_n(d, mass, v)
     d = replace(d, motor_max_w=motor_w)
@@ -443,7 +443,7 @@ def concept(tol_kg: float = 1e-4, **design_over) -> Concept:
     cell_area = len(cells) * CELL_SPAN_M * CELL_STRIP_M
     propulsion = drag_n * v / PROP_EFFICIENCY
     glide = level_drag_n(d, mass, v, prop_folded=True)
-    spec = P.Spec("NJ-2", d.payload_mass_kg, d.payload_power_w, CAMERA_WIDTH_M,
+    spec = P.Spec("N-001", d.payload_mass_kg, d.payload_power_w, CAMERA_WIDTH_M,
                   sum(AVIONICS_PARTS.values()), AVIONICS_W, STALL_MS, aspect_ratio=ASPECT_RATIO,
                   battery_fraction=bat["kg"] / mass, battery_wh_per_kg=bat["wh_per_kg"])
     flat = {g: sum(p.values()) for g, p in groups.items()}

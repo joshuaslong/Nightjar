@@ -1,9 +1,9 @@
-"""NJ-2 concept report, drawing and 3D model: python -m quav.nj2_report [outdir]"""
+"""N-001 concept report, drawing and 3D model: python -m quav.n001_report [outdir]"""
 import math
 import pathlib
 import sys
 
-from . import nj2 as N
+from . import n001 as N
 from . import patrol as P
 from .sizing import BATTERY_USABLE, G, PROP_EFFICIENCY, RHO, STRUCTURE_FRACTION
 
@@ -62,7 +62,7 @@ def headline_table(c: N.Concept, study: P.Aircraft) -> str:
         ("Silent glide per 200 m of height", f"{200 / study.glide_sink_ms / 60:.1f} min",
          f"{g['min_per_200m']:.1f} min"),
     ]
-    return _table(["", "Sizing study", "NJ-2 concept"], rows)
+    return _table(["", "Sizing study", "N-001 concept"], rows)
 
 
 def mass_table(c: N.Concept, study: P.Aircraft) -> str:
@@ -110,7 +110,7 @@ def drag_rows(c: N.Concept, study: P.Aircraft) -> str:
     total = sum(mine.values())
     rows = [(k, f"{theirs[k]:.2f}", f"{v:.2f}", f"{v / total:.0%}") for k, v in mine.items() if v > 0.0005]
     rows.append(("**Total**", f"**{study.drag_n:.2f}**", f"**{total:.2f}**", "**100%**"))
-    return _table(["Source", "Sizing study (N)", "NJ-2 (N)", "Share"], rows)
+    return _table(["Source", "Sizing study (N)", "N-001 (N)", "Share"], rows)
 
 
 def noise_table(c: N.Concept) -> str:
@@ -187,7 +187,7 @@ def plot_day(c: N.Concept, path: pathlib.Path) -> None:
     top.axhline(c.aircraft.load_w, color="0.3", linewidth=0.8, linestyle="--")
     top.text(4.3, c.aircraft.load_w - 5, f"cruise draw {c.aircraft.load_w:.0f} W", fontsize=8, color="0.3")
     top.set_ylabel("Solar array output (W)")
-    top.set_title("NJ-2 on a clear day at 32 N: launched on a full battery, flown until it is empty")
+    top.set_title("N-001 on a clear day at 32 N: launched on a full battery, flown until it is empty")
     top.legend(fontsize=8, frameon=False, title="Flight time", title_fontsize=8)
     bottom.set_ylabel("Usable battery charge (%)")
     bottom.set_xlabel("Local solar time (hours)")
@@ -198,8 +198,8 @@ def plot_day(c: N.Concept, path: pathlib.Path) -> None:
     plt.close(fig)
 
 
-def report(c: N.Concept | None = None, drawing: str = "nj2_three_view.svg",
-           plot: str = "nj2_day.png") -> str:
+def report(c: N.Concept | None = None, drawing: str = "n001_three_view.svg",
+           plot: str = "n001_day.png") -> str:
     c = c or N.concept()
     study = N.study_point()
     a, d = c.aircraft, c.design
@@ -216,10 +216,10 @@ def report(c: N.Concept | None = None, drawing: str = "nj2_three_view.svg",
     joint = N.joint_y_m(d)
     ail_len = d.span_m / 2 - N.aileron_start_y_m(d)
     case_len = max(t[1] for t in N.transport(c))
-    return f"""# NJ-2: first concept design of the solar observation aircraft
+    return f"""# N-001: first concept design of the solar observation aircraft
 
-Date: 2026-12-27. Model: `quav/nj2.py`, 3D model and drawing from `quav/nj2_cad.py`, this report
-from `quav/nj2_report.py`. Every figure is model output at sea-level density under a clear sky at
+Date: 2026-12-27. Model: `quav/n001.py`, 3D model and drawing from `quav/n001_cad.py`, this report
+from `quav/n001_report.py`. Every figure is model output at sea-level density under a clear sky at
 32 degrees north. Nothing here has been built or measured.
 
 Scope: an unarmed aircraft that watches and reports, for civil and patrol use. The only payload is
@@ -250,7 +250,7 @@ The gap can mostly be closed, and the section "What would buy the hours back" sa
 
 ![Three-view drawing]({drawing})
 
-The 3D model is `nj2.step` (written by the command at the end; it is not stored in the repository).
+The 3D model is `n001.step` (written by the command at the end; it is not stored in the repository).
 
 - **NJ-1's layout, scaled up:** a pod and slim tail boom, shoulder wing, V-tail, and a folding
   propeller on the nose. This keeps the low-drag lessons from NJ-1: SD7037 wing section, HT14
@@ -393,7 +393,7 @@ Static thrust is {c.launch['static_thrust_n']:.0f} N, {c.launch['thrust_to_weigh
 design.** A running throw of 7 m/s for a {a.mass_kg:.1f} kg aircraft is my assumption, the thrust
 comes from simple propeller theory, and the answer swings from fine to a crash within 1 m/s of
 throw speed. The AeroVironment Puma 3 AE is hand-launched at 7.1 kg, so the weight is not
-outside what people do, but NJ-2 should also carry a bungee hook from the start, and a head
+outside what people do, but N-001 should also carry a bungee hook from the start, and a head
 wind of a few m/s makes the throw easy.
 
 ## Landing
@@ -429,7 +429,7 @@ cells all reduce these figures.
 
 {drag_rows(c, study)}
 
-NJ-2 has {a.drag_n / study.drag_n - 1:+.0%} drag at the same speed because it is heavier and its wing is larger. The
+N-001 has {a.drag_n / study.drag_n - 1:+.0%} drag at the same speed because it is heavier and its wing is larger. The
 split is the same as NJ-1's: the wing's own drag and the drag that comes with making lift are
 three quarters of the total. Best glide ratio is {g['best_ratio']:.0f} at {g['best_speed_ms']:.0f} m/s.
 
@@ -444,7 +444,7 @@ the wing's drag will rise; that needs a test panel.
 A quiet rural night is about 25 dBA and a quiet suburb by day about 40 dBA. The propeller figures
 come from a general-aviation formula used far below its range: read them as plus or minus 10 dB.
 Motor and speed-controller whine are not included and may be the loudest thing on an aircraft
-this size. In cruise NJ-2 is the same as the study's aircraft to within 1 dB. At full power it is
+this size. In cruise N-001 is the same as the study's aircraft to within 1 dB. At full power it is
 about 20 dB louder, but that is the launch, at the operator's own position.
 
 ## What would buy the hours back
@@ -497,21 +497,21 @@ earlier studies found ion thrust no quieter than gliding.
 
 ## Rebuild
 
-`python -m quav.nj2_report out/nj2` writes this report, `nj2_three_view.svg`, `nj2_day.png` and `nj2.step`.
+`python -m quav.n001_report out/n001` writes this report, `n001_three_view.svg`, `n001_day.png` and `n001.step`.
 """
 
 
-def write(outdir: str = "out/nj2", cad: bool = True) -> pathlib.Path:
+def write(outdir: str = "out/n001", cad: bool = True) -> pathlib.Path:
     out = pathlib.Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     c = N.concept()
-    plot_day(c, out / "nj2_day.png")
+    plot_day(c, out / "n001_day.png")
     if cad:
-        from . import nj2_cad
-        asm = nj2_cad.build(c)
-        asm.export(str(out / "nj2.step"))
-        nj2_cad.three_view(asm, c, str(out / "nj2_three_view.svg"))
-    path = out / "nj2_report.md"
+        from . import n001_cad
+        asm = n001_cad.build(c)
+        asm.export(str(out / "n001.step"))
+        n001_cad.three_view(asm, c, str(out / "n001_three_view.svg"))
+    path = out / "n001_report.md"
     path.write_text(report(c))
     return path
 

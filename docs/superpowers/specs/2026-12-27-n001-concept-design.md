@@ -1,4 +1,4 @@
-# NJ-2 solar observation aircraft, first concept: design
+# N-001 solar observation aircraft, first concept: design
 
 Date: 2026-12-27. Status: built as a pull request for review. Choices below are
 Claude's calls unless marked otherwise.
@@ -6,7 +6,7 @@ Claude's calls unless marked otherwise.
 ## Intent and why
 
 Joshua's decision: the 1 kg camera solar aircraft from the sizing study becomes
-the main design, working name NJ-2, and NJ-1 stays as the small test aircraft.
+the main design, working name N-001, and NJ-1 stays as the small test aircraft.
 The sizing study worked in shares of weight. This step replaces the shares with
 named parts so that the study's numbers can be believed or corrected before
 anything is built.

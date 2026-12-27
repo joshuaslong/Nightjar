@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from quav import nj2 as N
+from quav import n001 as N
 from quav import patrol as P
 from quav.design import Design
 from quav.sizing import G, RHO
@@ -143,16 +143,16 @@ def test_nj1_design_defaults_are_untouched():
 
 @pytest.fixture(scope="module")
 def out(tmp_path_factory):
-    from quav.nj2_report import write
-    path = tmp_path_factory.mktemp("nj2")
+    from quav.n001_report import write
+    path = tmp_path_factory.mktemp("n001")
     write(str(path))
     return path
 
 
 def test_report_model_and_drawing_are_written(out):
-    for name in ("nj2_report.md", "nj2.step", "nj2_three_view.svg", "nj2_day.png"):
+    for name in ("n001_report.md", "n001.step", "n001_three_view.svg", "n001_day.png"):
         assert (out / name).stat().st_size > 0, name
-    text = (out / "nj2_report.md").read_text()
+    text = (out / "n001_report.md").read_text()
     for phrase in ("unarmed", "Nothing here has been built or measured", "Sizing study",
                    "least certain", "Assumptions to check"):
         assert phrase in text
@@ -160,7 +160,7 @@ def test_report_model_and_drawing_are_written(out):
 
 
 def test_drawing_has_three_views_cells_and_the_span(out, c):
-    root = ET.parse(out / "nj2_three_view.svg").getroot()
+    root = ET.parse(out / "n001_three_view.svg").getroot()
     ns = "{http://www.w3.org/2000/svg}"
     texts = ["".join(t.itertext()) for t in root.iter(ns + "text")]
     for label in ("Top view", "Front view", "Side view"):
@@ -171,6 +171,6 @@ def test_drawing_has_three_views_cells_and_the_span(out, c):
 
 
 def test_model_has_every_named_part(c):
-    from quav import nj2_cad
-    names = nj2_cad.part_names(nj2_cad.build(c))
-    assert set(names) == set(nj2_cad.COLOURS)
+    from quav import n001_cad
+    names = n001_cad.part_names(n001_cad.build(c))
+    assert set(names) == set(n001_cad.COLOURS)
