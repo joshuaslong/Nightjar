@@ -5,7 +5,7 @@ from quav.cad import build_airframe, export_step, part_names
 from quav.design import Design
 from quav.ead import EadGeometry
 
-ION = EadGeometry(gap_m=0.10, emitter_radius_m=2e-5, pair_spacing_m=0.1, span_m=0.8, stages=2)
+ION = EadGeometry(gap_m=0.10, emitter_radius_m=2e-5, pair_spacing_m=0.16, span_m=0.8, stages=2)
 
 
 @pytest.fixture(scope="module")

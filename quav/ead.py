@@ -25,7 +25,9 @@ STAGE_LOSS = 0.85              # each extra stage adds 85 % of the one before
 ELECTRODE_KG_PER_M = 0.02
 CONVERTER_KG_PER_KW = 0.9      # MIT 2018 converter was about 1.15 kW/kg
 CONVERTER_MIN_KG = 0.1
+CONVERTER_EFFICIENCY = 0.85    # assumed; small high-voltage converters vary widely
 COLLECTOR_CHORD_M = 0.030
+STAGE_CLEARANCE_M = 0.030      # collector trailing edge to next emitter
 COLLECTOR_CD = 0.04            # thin airfoil at low Reynolds number
 WIRE_CD = 1.0
 RHO = 1.225
@@ -35,7 +37,7 @@ RHO = 1.225
 class EadGeometry:
     gap_m: float
     emitter_radius_m: float
-    pair_spacing_m: float
+    pair_spacing_m: float  # stage pitch: emitter-to-emitter distance along the flow
     span_m: float
     stages: int
 
@@ -55,6 +57,19 @@ class EadResult:
     @property
     def net_thrust_n(self) -> float:
         return self.thrust_n - self.drag_n
+
+    @property
+    def input_power_w(self) -> float:
+        """Electrical power drawn from the battery, including converter loss."""
+        return self.power_w / CONVERTER_EFFICIENCY
+
+
+def min_stage_pitch(gap_m: float) -> float:
+    return gap_m + COLLECTOR_CHORD_M
+
+
+def default_stage_pitch(gap_m: float) -> float:
+    return min_stage_pitch(gap_m) + STAGE_CLEARANCE_M
 
 
 def onset_voltage(g: EadGeometry) -> float:
@@ -79,6 +94,10 @@ def ead_performance(g: EadGeometry, voltage_v: float, v_ms: float = 0.0,
         raise ValueError(f"non-physical geometry: {g}")
     if g.emitter_radius_m >= g.gap_m:
         raise ValueError("emitter radius must be much smaller than the gap")
+    if g.stages > 1 and g.pair_spacing_m < min_stage_pitch(g.gap_m) - 1e-9:
+        raise ValueError(
+            f"pair_spacing_m {g.pair_spacing_m:.3f} m is shorter than gap plus collector "
+            f"chord ({min_stage_pitch(g.gap_m):.3f} m): stages would overlap")
 
     field = voltage_v / g.gap_m
     drag = _drag(g, v_ms)

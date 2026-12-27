@@ -46,6 +46,8 @@ def mass_breakdown(d: Design, ion_mass_kg: float = 0.0) -> dict[str, float]:
 
 
 def performance(d: Design, ion_mass_kg: float = 0.0, ion_drag_n: float = 0.0) -> Performance:
+    if not d.ion_module and (ion_mass_kg or ion_drag_n):
+        raise ValueError("ion mass/drag given but Design.ion_module is False")
     mass = mass_breakdown(d, ion_mass_kg)["total"]
     if mass > MAX_MASS_KG:
         raise DesignDoesNotClose(f"mass {mass:.2f} kg exceeds the {MAX_MASS_KG} kg limit")

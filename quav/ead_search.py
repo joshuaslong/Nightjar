@@ -4,7 +4,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import differential_evolution
 
-from .ead import SPARKOVER_FIELD, EadGeometry, EadResult, ead_performance
+from .ead import (SPARKOVER_FIELD, EadGeometry, EadResult, default_stage_pitch,
+                  ead_performance)
 
 BOUNDS = {
     "gap_m": (0.02, 0.12),
@@ -12,9 +13,15 @@ BOUNDS = {
     "voltage_v": (1.0e4, 8.0e4),
     "stages": (1, 6),
 }
-# Published reference points (Xu et al., Nature 2018 and related bench work).
-PUBLISHED = {"thrust_per_power_n_per_kw": 6.25, "thrust_density_n_per_m2": 3.0}
-PAIR_SPACING_M = 0.1
+# Approximate reference points for the MIT 2018 ion-plane flight (Xu et al., Nature 2018):
+# about 3.2 N gross thrust at about 5 N/kW, thrust density of order 3 N/m2. Quoted from
+# memory of the paper; check against the source before citing.
+PUBLISHED = {"thrust_n": 3.2, "thrust_per_power_n_per_kw": 5.0, "thrust_density_n_per_m2": 3.0}
+
+
+class NoFeasibleDesign(ValueError):
+    """No design in the search ranges produces positive net thrust."""
+
 OBJECTIVES = ("thrust_per_power", "net_thrust_per_kg")
 _ORDER = ("gap_m", "emitter_radius_m", "voltage_v", "stages")
 
@@ -35,8 +42,9 @@ class SearchResult(Point):
     note: str
 
 
-def _evaluate(x, span_m: float, v_ms: float) -> Point:
-    geo = EadGeometry(float(x[0]), float(x[1]), PAIR_SPACING_M, span_m, int(round(x[3])))
+def _evaluate(x, span_m: float, v_ms: float, stages: int | None = None) -> Point:
+    n = int(round(x[3])) if stages is None else stages
+    geo = EadGeometry(float(x[0]), float(x[1]), default_stage_pitch(float(x[0])), span_m, n)
     return Point(geo, float(x[2]), ead_performance(geo, float(x[2]), v_ms))
 
 
@@ -49,18 +57,29 @@ def _score(r: EadResult, objective: str) -> float:
     return r.net_thrust_n / r.mass_kg                # N per kg
 
 
-def optimise(span_m: float, v_ms: float, objective: str) -> SearchResult:
+def optimise(span_m: float, v_ms: float, objective: str,
+             stages: int | None = None) -> SearchResult:
+    """Best design for the objective. Pass stages to fix the stage count.
+
+    Stage spacing is fixed at the minimum buildable pitch plus a clearance, and
+    converter mass per kW is a fixed assumption; neither is searched.
+    """
     if objective not in OBJECTIVES:
         raise ValueError(f"objective must be one of {OBJECTIVES}, got {objective!r}")
-    bounds = [BOUNDS[k] for k in _ORDER]
+    names = _ORDER if stages is None else _ORDER[:3]
+    bounds = [BOUNDS[k] for k in names]
+    pad = (lambda x: x) if stages is None else (lambda x: [*x, stages])
     res = differential_evolution(
-        lambda x: -_score(_evaluate(x, span_m, v_ms).result, objective),
-        bounds, seed=0, integrality=[False, False, False, True],
+        lambda x: -_score(_evaluate(pad(x), span_m, v_ms, stages).result, objective),
+        bounds, seed=0, integrality=[False, False, False, True][:len(names)],
         tol=1e-8, maxiter=300, polish=False,
     )
-    pt = _evaluate(res.x, span_m, v_ms)
+    pt = _evaluate(pad(res.x), span_m, v_ms, stages)
+    if _score(pt.result, objective) <= 0:
+        raise NoFeasibleDesign(
+            f"no design in the search ranges has positive net thrust at {v_ms:.1f} m/s")
     active = []
-    for name, value in zip(_ORDER, res.x):
+    for name, value in zip(names, res.x):
         lo, hi = BOUNDS[name]
         if min(value - lo, hi - value) <= 0.01 * (hi - lo):
             active.append(name)

@@ -66,8 +66,7 @@ def prop_report(d: Design, p: Performance) -> dict:
         "climb_rpm": climb_rpm,
         "cruise_tip_mach": tip_mach(d.prop_dia_m, cruise_rpm, p.cruise_ms),
         "climb_tip_mach": tip_mach(d.prop_dia_m, climb_rpm, p.cruise_ms),
-        "cruise_dba_100m": noise_dba(d.prop_dia_m, cruise_rpm,
-                                     shaft_power_w(d.prop_dia_m, cruise_thrust, p.cruise_ms)),
+        "cruise_dba_100m": noise_dba(d.prop_dia_m, cruise_rpm, p.cruise_power_w),
         "climb_dba_100m": noise_dba(d.prop_dia_m, climb_rpm, d.motor_max_w),
         "noise_distance_m": NOISE_DISTANCE_M,
     }

@@ -17,9 +17,8 @@ TAIL_VOLUME_H = 0.50
 TAIL_VOLUME_V = 0.03
 TAIL_TAPER = 0.65
 TAIL_ASPECT = 3.0          # per panel
-ION_DROP_MM = 60.0         # clearance between wing underside and electrodes
+ION_DROP_MIN_MM = 60.0     # least clearance between wing underside and electrodes
 ION_INBOARD_MM = 200.0
-STAGE_SPACING_MM = 30.0
 EMITTER_DRAWN_DIA_MM = 1.0  # real wire is far thinner; drawn at 1 mm to be visible
 COLOURS = {
     "fuselage": (0.80, 0.82, 0.85), "wing_left": (0.92, 0.92, 0.94),
@@ -121,14 +120,30 @@ def _payload_bay(d: Design, lay: dict) -> cq.Shape:
     return cq.Solid.makeBox(lx, ly, lz, Vector(lay["wing_qc_x"] - lx / 2, -ly / 2, -lz / 2))
 
 
+def ion_drop_mm(gap_m: float) -> float:
+    """Electrode drop below the wing: 1.2 gaps, so the collector is the nearest conductor.
+
+    Geometric rule only; arcing to the airframe is not modelled.
+    """
+    return max(ION_DROP_MIN_MM, 1.2 * gap_m * 1000)
+
+
 def _ion_module(d: Design, ion: EadGeometry, lay: dict) -> cq.Shape:
     gap = ion.gap_m * 1000
     chord = COLLECTOR_CHORD_M * 1000
     half = d.ion_span_m * 1000 / 2
-    pitch = gap + chord + STAGE_SPACING_MM
+    pitch = ion.pair_spacing_m * 1000
+    drop = ion_drop_mm(ion.gap_m)
     x0 = lay["wing_qc_x"] - 0.25 * d.root_chord_m * 1000
-    z = lay["wing_z"] - ION_DROP_MM
-    x_end = x0 + ion.stages * pitch - STAGE_SPACING_MM
+    z = lay["wing_z"] - drop
+    x_end = x0 + (ion.stages - 1) * pitch + gap + chord
+    if ION_INBOARD_MM + half > d.span_m * 500:
+        raise ValueError(f"ion module ({d.ion_span_m} m) does not fit within the "
+                         f"{d.span_m} m wing span")
+    tail_le = lay["tail_qc_x"] - 0.25 * lay["tail"]["root_mm"]
+    if x_end + 10 > tail_le:
+        raise ValueError(f"ion module is {x_end - x0:.0f} mm long and runs into the tail; "
+                         "reduce stages or gap")
     parts = []
     for side in (1, -1):
         y_in = side * ION_INBOARD_MM
@@ -140,7 +155,7 @@ def _ion_module(d: Design, ion: EadGeometry, lay: dict) -> cq.Shape:
             parts.append(cq.Solid.makeLoft([_section("0012", chord, xe + gap, y_lo, z),
                                             _section("0012", chord, xe + gap, y_lo + half, z)]))
         for y in (y_lo, y_lo + half):  # pylon plates hanging from the wing
-            parts.append(cq.Solid.makeBox(x_end - x0 + 20, 3, ION_DROP_MM + 10,
+            parts.append(cq.Solid.makeBox(x_end - x0 + 20, 3, drop + 10,
                                           Vector(x0 - 10, y - 1.5, z - 10)))
     return cq.Compound.makeCompound(parts)
 

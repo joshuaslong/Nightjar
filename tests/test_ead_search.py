@@ -18,7 +18,7 @@ def test_at_least_as_good_as_a_coarse_grid():
     best = 0.0
     for gap, volt in itertools.product(np.linspace(*BOUNDS["gap_m"], 5),
                                        np.linspace(*BOUNDS["voltage_v"], 5)):
-        r = ead_performance(EadGeometry(gap, 1e-4, 0.1, 0.8, 2), volt, 8.0)
+        r = ead_performance(EadGeometry(gap, 1e-4, gap + 0.06, 0.8, 2), volt, 8.0)
         if r.valid and r.net_thrust_n > 0:
             best = max(best, r.net_thrust_n / r.power_w)
     assert s.result.net_thrust_n / s.result.power_w >= best
