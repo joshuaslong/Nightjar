@@ -40,3 +40,20 @@ def test_rear_stage_is_compared_with_leading_edge_only(study):
     assert "rear" in result and len(result["rear"]) >= 1
     text = (study[0] / "wing_ion_report.md").read_text()
     assert "Trailing stage" in text
+
+
+def test_rear_stage_rows_carry_their_own_cruise_verdict(study):
+    _, result = study
+    for _, run, cruise in result["rear_cruise"]:
+        assert run.usable
+        assert cruise.closes == (cruise.shortfall_n == 0.0)
+    text = (study[0] / "wing_ion_report.md").read_text()
+    assert "Holds cruise" in text
+
+
+def test_lighter_variants_are_reported(study):
+    out, result = study
+    assert {"150 Wh battery", "200 g payload", "Both"} <= set(result["variants"])
+    for c in result["variants"].values():
+        assert c.mass_kg < result["cruise"].mass_kg
+    assert "What would make it close" in (out / "wing_ion_report.md").read_text()

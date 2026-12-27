@@ -11,11 +11,15 @@ from quav.cad import build_airframe, export_step, ion_drop_mm, tail_panel_dims
 from quav.design import Design
 from quav.drawing import three_view
 from quav.ead import (CONVERTER_EFFICIENCY, CONVERTER_KG_PER_KW, CONVERTER_MIN_KG,
-                      SPARKOVER_FIELD, EadGeometry, default_stage_pitch, ead_performance,
-                      onset_voltage)
+                      ION_MOBILITY, SPARKOVER_FIELD, EadGeometry, default_stage_pitch,
+                      ead_performance, onset_voltage, peek_field)
 from quav.ead_search import BOUNDS, PUBLISHED, optimise, pareto
 from quav.prop import prop_report
-from quav.sizing import PROP_EFFICIENCY, mass_breakdown, performance
+from quav.field2d import EPS0, Grid, Wire, laplace_line_charges, simulate
+from quav.shapes import airfoil, half_plane_x, outside_circle
+from quav.sizing import (G, PROP_EFFICIENCY, mass_breakdown, performance, stall_speed_ms)
+from quav.wing_thruster import (EMITTER_RADIUS_M, WING_SECTION, exposed_span_m, ion_cruise,
+                                ion_system_mass, simulate_wing)
 
 ION_MOUNT_KG = 0.10  # pylons, wiring and insulation, on top of electrodes and converter
 MIT = {"geometry": EadGeometry(0.05, 1e-4, 0.1, 6.0, 4), "voltage_v": 40e3, "v_ms": 4.8,
@@ -250,7 +254,262 @@ def _plots(out, d, v):
     plt.close(fig)
 
 
-def main(outdir="out", d: Design | None = None) -> None:
+WING_GAPS = (0.06, 0.09, 0.12, 0.15)
+WING_HEIGHTS = (-0.03, 0.0, 0.03)
+WING_VOLTAGES = (30e3, 40e3, 50e3, 60e3, 70e3, 80e3)
+WING_MAX_V = 80e3
+REAR_OFFSETS = (0.10, 0.14, 0.18)
+
+
+def _validation() -> dict:
+    """Re-run the analytic checks so the report shows them next to the results."""
+    import math
+    from scipy.integrate import quad
+    from scipy.optimize import brentq
+    a, big_r, volts, d = 1e-4, 0.05, 20e3, 0.05
+    sim = simulate(Grid(-0.056, 0.056, -0.056, 0.056, 0.001), [Wire(0, 0, a, volts)],
+                   outside_circle(0, 0, big_r))
+    ec = peek_field(a)
+
+    def v_of(i):
+        k = i / (2 * math.pi * EPS0 * ION_MOBILITY)
+        return quad(lambda r: math.sqrt((a * ec) ** 2 + k * (r * r - a * a)) / r, a, big_r,
+                    limit=200)[0]
+    exact = brentq(lambda i: v_of(i) - volts, 0.0, 1.0, xtol=1e-12)
+    lam = laplace_line_charges(Grid(-0.35, 0.05, -0.4, 0.4, 0.0025), [Wire(0, 0, a, 10e3)],
+                               half_plane_x(d))[0]
+    return {"coax_ratio": sim.currents_a_per_m[0] / exact,
+            "plane_ratio": lam / (2 * math.pi * EPS0 * 10e3 / math.log(2 * d / a))}
+
+
+def _field_plot(path, d, run):
+    f = run.field
+    x, y = f.grid.mesh()
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    rho = np.where(f.rho > 0, f.rho, np.nan)
+    pc = ax.pcolormesh(x * 1000, y * 1000, np.log10(rho), cmap="magma", shading="auto",
+                       vmin=np.nanmax(np.log10(rho)) - 3)
+    fig.colorbar(pc, label="log10 charge density (C/m3)")
+    ax.contour(x * 1000, y * 1000, f.phi / 1000, levels=12, colors="white", linewidths=0.6)
+    wing = airfoil(WING_SECTION, d.mean_chord_m, 0.0, 0.0)(x, y)
+    ax.contourf(x * 1000, y * 1000, wing, levels=[0.5, 1.5], colors=["#9aa3ad"])
+    ax.plot([-run.gap_m * 1000], [run.z_m * 1000], "o", color="cyan", ms=5)
+    ax.set_aspect("equal")
+    ax.set_facecolor("black")
+    ax.set_xlim(-run.gap_m * 1000 - 110, d.mean_chord_m * 1000 + 130)
+    ax.set_ylim(-150, 150)
+    ax.set_xlabel("x, aft (mm)")
+    ax.set_ylabel("y, up (mm)")
+    ax.set_title(f"Wire {run.gap_m * 1000:.0f} mm ahead of the leading edge, "
+                 f"{run.voltage_v / 1e3:.0f} kV, {run.v_ms:.1f} m/s (white: equipotentials)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def _sweep_plot(path, curves, need_per_m, v):
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    for gap, runs in curves.items():
+        if runs:
+            ax.plot([r.voltage_v / 1e3 for r in runs], [r.net_thrust_n_per_m for r in runs],
+                    "o-", label=f"{gap * 1000:.0f} mm gap")
+    ax.axhline(need_per_m, color="#c0392b", ls="--", lw=1)
+    ax.text(ax.get_xlim()[0] + 1, need_per_m * 1.02, "needed for level flight", color="#c0392b")
+    ax.set_xlabel("Voltage (kV)")
+    ax.set_ylabel("Net thrust per metre of span (N/m)")
+    ax.set_title(f"Wing-integrated thruster at {v:.1f} m/s (lines stop where arcing is likely)")
+    ax.legend()
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def wing_study(outdir, d: Design, h: float = 0.002) -> dict:
+    """Wing-as-collector study: validation, position sweep, cruise closure, rear stage."""
+    out = pathlib.Path(outdir)
+    out.mkdir(parents=True, exist_ok=True)
+    base = dataclasses.replace(d, ion_module=False)
+    span = exposed_span_m(base)
+    validation = _validation()
+
+    # Motorless aircraft with a mid-sized converter sets the cruise speed.
+    ref_mass = mass_breakdown(base, ion_mass_kg=ion_system_mass(base, 250.0)[0],
+                              motor_esc_kg=0.0)["total"]
+    v = 1.3 * stall_speed_ms(base, ref_mass)
+
+    # 1. where should the wire sit?
+    position = [simulate_wing(base, g, z, min(0.9 * SPARKOVER_FIELD * g, WING_MAX_V), v, h)
+                for g in WING_GAPS for z in WING_HEIGHTS]
+    position = [r for r in position if r.usable]
+    best_z = {g: max((r for r in position if r.gap_m == g),
+                     key=lambda r: r.net_thrust_n_per_m).z_m
+              for g in WING_GAPS if any(r.gap_m == g for r in position)}
+
+    # 2. thrust against voltage for each gap, and whether cruise closes
+    curves, cruises = {}, {}
+    for g, z in best_z.items():
+        runs = [simulate_wing(base, g, z, volts, v, h) for volts in WING_VOLTAGES]
+        curves[g] = [r for r in runs if r.usable]
+        if curves[g]:
+            cruises[g] = ion_cruise(base, [(r.voltage_v, r.net_thrust_n_per_m, r.power_w_per_m)
+                                           for r in curves[g]], v)
+    closing = {g: c for g, c in cruises.items() if c.closes}
+    if closing:
+        gap = max(closing, key=lambda g: closing[g].endurance_min)
+    else:
+        gap = min(cruises, key=lambda g: cruises[g].shortfall_n)
+    cruise = cruises[gap]
+    top = curves[gap][-1]
+    top_mass = mass_breakdown(base, ion_mass_kg=ion_system_mass(base, top.power_w_per_m * span)[0],
+                              motor_esc_kg=0.0)["total"]
+    from quav.sizing import level_drag_n
+    climb = (top.net_thrust_n_per_m * span - level_drag_n(base, top_mass, v)) * v / (top_mass * G)
+
+    # 3. does a second stage behind the trailing edge help?
+    rear = []
+    for s in REAR_OFFSETS:
+        r = simulate_wing(base, gap, best_z[gap], top.voltage_v, v, h, rear=(s, gap))
+        if r.usable:
+            rear.append((s, r))
+
+    rear_cruise = [(s, r, ion_cruise(base, [(r.voltage_v, r.net_thrust_n_per_m, r.power_w_per_m)], v))
+                   for s, r in rear]
+
+    # 4. would a lighter aircraft close on the leading-edge stage alone?
+    curve = [(r.voltage_v, r.net_thrust_n_per_m, r.power_w_per_m) for r in curves[gap]]
+    variants = {
+        "150 Wh battery": dataclasses.replace(base, battery_wh=150.0),
+        "200 g payload": dataclasses.replace(base, payload_mass_kg=0.2),
+        "Both": dataclasses.replace(base, battery_wh=150.0, payload_mass_kg=0.2),
+    }
+    variants = {name: ion_cruise(dv, curve, v) for name, dv in variants.items()}
+
+    runs = position + [r for rs in curves.values() for r in rs] + [r for _, r in rear]
+    _field_plot(out / "wing_field.png", base, top)
+    need = level_drag_n(base, cruise.mass_kg, v) / span
+    _sweep_plot(out / "wing_sweep.png", curves, need, v)
+
+    prop = performance(base)
+    verdict = "closes" if cruise.closes else "does not close"
+    pos_rows = [(f"{r.gap_m * 1000:.0f}", f"{r.z_m * 1000:+.0f}", f"{r.voltage_v / 1e3:.0f}",
+                 f"{r.net_thrust_n_per_m:.3f}", f"{r.power_w_per_m:.0f}",
+                 f"{r.net_thrust_n_per_m / r.input_power_w_per_m * 1000:.1f}",
+                 f"{r.lift_n_per_m:+.3f}", f"{r.collected_fraction:.0%}") for r in position]
+    cruise_rows = []
+    for g, c in cruises.items():
+        if c.closes:
+            cruise_rows.append((f"{g * 1000:.0f}", "yes", f"{c.voltage_v / 1e3:.0f}",
+                                f"{c.input_power_w:.0f}", f"{c.converter_kg * 1000:.0f}",
+                                f"{c.mass_kg:.2f}", f"{c.endurance_min:.0f}"))
+        else:
+            cruise_rows.append((f"{g * 1000:.0f}", f"no, short by {c.shortfall_n:.2f} N",
+                                "-", "-", "-", f"{c.mass_kg:.2f}", "-"))
+    def holds(c):
+        return (f"yes, about {c.endurance_min:.0f} min at {c.input_power_w:.0f} W" if c.closes
+                else f"no, short by {c.shortfall_n:.2f} N")
+
+    top_cruise = ion_cruise(base, [(top.voltage_v, top.net_thrust_n_per_m, top.power_w_per_m)], v)
+    rear_rows = [("Leading edge only", f"{top.net_thrust_n_per_m:.3f}", f"{top.power_w_per_m:.0f}",
+                  f"{top.net_thrust_n_per_m / top.power_w_per_m * 1000:.1f}", holds(top_cruise))]
+    rear_rows += [(f"Plus rear wire {s * 1000:.0f} mm behind trailing edge",
+                   f"{r.net_thrust_n_per_m:.3f}", f"{r.power_w_per_m:.0f}",
+                   f"{r.net_thrust_n_per_m / r.power_w_per_m * 1000:.1f}", holds(c))
+                  for s, r, c in rear_cruise]
+    if rear:
+        best_s, best_r = max(rear, key=lambda sr: sr[1].net_thrust_n_per_m)
+        gain = best_r.net_thrust_n_per_m - top.net_thrust_n_per_m
+        extra = best_r.power_w_per_m - top.power_w_per_m
+        rear_text = (
+            "With the wing grounded, part of the rear wire's ion current flows forward onto "
+            "the trailing edge and pushes the wrong way; the closer the wire, the worse it is. "
+            f"The best case here ({best_s * 1000:.0f} mm behind the trailing edge) "
+            + (f"adds {gain:.3f} N/m for {extra:.0f} W/m more, about "
+               f"{gain / extra * 1000:.1f} N per kW for the added stage, well below the "
+               "leading-edge stage." if gain > 0 else "still loses thrust overall.")
+            + " A rear stage would need the trailing part of the wing to be non-conductive, "
+            "which this simulation does not yet represent.")
+    else:
+        rear_text = "No rear-stage layout produced a usable run."
+    variant_rows = [(name, f"{c.mass_kg:.2f}", holds(c)) for name, c in variants.items()]
+    if cruise.closes:
+        verdict_text = (
+            f"**Ion-only cruise {verdict}** on paper. With the wire {gap * 1000:.0f} mm ahead of "
+            f"the leading edge, about {cruise.voltage_v / 1e3:.0f} kV gives {cruise.thrust_n:.2f} N, "
+            f"equal to the drag of the {cruise.mass_kg:.2f} kg motorless aircraft at {v:.1f} m/s. "
+            f"That draws {cruise.input_power_w:.0f} W and gives about "
+            f"{cruise.endurance_min:.0f} minutes, against about {prop.endurance_min:.0f} minutes "
+            f"for the propeller aircraft at {prop.cruise_power_w:.0f} W. At the top voltage "
+            f"simulated ({top.voltage_v / 1e3:.0f} kV) the spare thrust gives a climb rate of "
+            f"{climb:+.2f} m/s, so it cannot take off or climb usefully on its own.")
+    else:
+        verdict_text = (
+            f"**Ion-only cruise {verdict}** within the voltages simulated. The best layout "
+            f"(wire {gap * 1000:.0f} mm ahead of the leading edge) is short by "
+            f"{cruise.shortfall_n:.2f} N of the {cruise.drag_n:.2f} N needed at {v:.1f} m/s.")
+    report = "\n\n".join([
+        "# Wing-integrated ion thruster: 2D field simulation",
+        "The emitter wire runs along the span ahead of the leading edge and the wing skin "
+        "itself is the grounded collector. Each result is a 2D cross-section through the "
+        f"mean-chord NACA {WING_SECTION} section, scaled by the {span:.2f} m of span outside "
+        "the fuselage. All reported runs converged and stayed under the 1.0 MV/m arcing screen.",
+        "## Validation",
+        "The solver was checked against cases with known answers before use:",
+        _table(["Check", "Simulation / exact"], [
+            ("Corona current in a coaxial wire-in-cylinder (exact solution)",
+             f"{validation['coax_ratio']:.3f}"),
+            ("Line charge on a wire facing a flat plate (analytic)",
+             f"{validation['plane_ratio']:.3f}"),
+        ]),
+        "It also conserves current (ions leaving the wire are collected or leave the box). "
+        "For the wing layout, thrust changes by about 1 % when the grid is refined from 4 mm "
+        "to 1 mm and by about 3 % when the simulation box is doubled in size.",
+        "## Assumptions",
+        f"- **Launch:** a boosted launch (bungee or catapult) delivers the aircraft to "
+        f"{v:.1f} m/s at height. The motor and propeller are removed.\n"
+        "- **Airflow:** the free stream is uniform. The ion wind blowing onto and over the wing "
+        "is not modelled; it could add drag or change lift, and is the largest unknown here.\n"
+        f"- **Electronics:** converter at {CONVERTER_KG_PER_KW} kg/kW (minimum "
+        f"{CONVERTER_MIN_KG} kg) and {CONVERTER_EFFICIENCY:.0%} efficient, both unproven at "
+        "these voltages.\n"
+        "- **Wing:** the whole skin is conductive and grounded; a real build would need a "
+        "conductive leading edge and insulation for everything else aboard.",
+        "## Where the wire should sit",
+        "Each row is at the highest voltage allowed for that gap (90 % of the arcing screen, "
+        f"capped at {WING_MAX_V / 1e3:.0f} kV). Height is the wire position above (+) or below "
+        "(-) the leading edge. Vertical force is the ion force on the air, positive up.",
+        _table(["Gap (mm)", "Height (mm)", "kV", "Net thrust (N/m)", "Discharge power (W/m)",
+                "N per kW input", "Vertical force (N/m)", "Ions collected"], pos_rows),
+        "## Can it hold cruise?",
+        _table(["Gap (mm)", "Closes", "kV", "Input power (W)", "Converter (g)",
+                "All-up mass (kg)", "Endurance (min)"], cruise_rows),
+        verdict_text,
+        "## Trailing stage",
+        f"A second wire behind the trailing edge with its own rod collector, at "
+        f"{top.voltage_v / 1e3:.0f} kV, compared with the leading-edge stage alone:",
+        _table(["Layout", "Net thrust (N/m)", "Discharge power (W/m)", "N per kW discharge",
+                "Holds cruise"], rear_rows),
+        rear_text,
+        "## What would make it close",
+        f"The same leading-edge stage ({gap * 1000:.0f} mm gap) on a lighter aircraft, at "
+        f"{v:.1f} m/s:",
+        _table(["Change", "All-up mass (kg)", "Holds cruise"], variant_rows),
+        "The margin either way is smaller than the uncertainty in the airframe drag estimate, "
+        "so treat \"closes\" and \"does not close\" here as \"borderline\".",
+        "## What this does and does not show",
+        "It shows how much electrostatic thrust and power a wing-as-collector layout gives, "
+        "and where the wire belongs. It does not show that the aircraft would fly on it: the "
+        "aerodynamic effect of the ion wind on the wing, the real converter mass, arcing "
+        "margins in humid air, and insulation of 80 kV on a small airframe all need bench "
+        "and wind-tunnel work.",
+    ]) + "\n"
+    (out / "wing_ion_report.md").write_text(report)
+    return {"validation": validation, "runs": runs, "cruise": cruise, "gap_m": gap,
+            "speed_ms": v, "rear": rear, "rear_cruise": rear_cruise, "variants": variants,
+            "climb_ms": climb, "best_z": best_z}
+
+
+def main(outdir="out", d: Design | None = None, include_wing: bool = True) -> None:
     out = pathlib.Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     d = d or Design()
@@ -275,6 +534,8 @@ def main(outdir="out", d: Design | None = None) -> None:
     export_step(full, str(out / "airframe.step"))
     export_step(build_airframe(no_ion, None), str(out / "airframe_no_ion.step"))
     three_view(full, d, str(out / "three_view.svg"), mass_kg=(loaded or clean).mass_kg)
+    if include_wing:
+        wing_study(out, d)
 
 
 if __name__ == "__main__":

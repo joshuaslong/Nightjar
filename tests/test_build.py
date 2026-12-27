@@ -9,7 +9,7 @@ FILES = ["airframe.step", "airframe_no_ion.step", "three_view.svg", "sizing.md",
 @pytest.fixture(scope="module")
 def out(tmp_path_factory):
     path = tmp_path_factory.mktemp("out")
-    build.main(outdir=path, wing_study=False)
+    build.main(outdir=path, include_wing=False)
     return path
 
 

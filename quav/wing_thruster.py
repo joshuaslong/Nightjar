@@ -23,7 +23,7 @@ from .sizing import (AVIONICS_W, BATTERY_USABLE, RHO, level_drag_n, mass_breakdo
 
 WING_SECTION = "4412"
 EMITTER_RADIUS_M = 2.0e-5
-MARGIN_M = 0.12                 # clear space around the electrodes in the simulation box
+MARGIN_M = 0.30                 # clear space around the electrodes; thrust moves ~3 % beyond this
 WIRE_KG_PER_M = 0.002           # emitter wire plus standoffs, per metre of span
 ION_WIRING_KG = 0.05            # high-voltage leads and insulation
 MIN_SPEED_FACTOR = 1.2          # cruise must be at least this multiple of stall speed
@@ -122,7 +122,7 @@ class IonCruise:
     endurance_min: float | None
 
 
-def _ion_mass(d: Design, discharge_w: float) -> tuple[float, float]:
+def ion_system_mass(d: Design, discharge_w: float) -> tuple[float, float]:
     converter = max(CONVERTER_MIN_KG, CONVERTER_KG_PER_KW * discharge_w / 1000.0)
     return converter + WIRE_KG_PER_M * exposed_span_m(d) + ION_WIRING_KG, converter
 
@@ -139,7 +139,7 @@ def ion_cruise(d: Design, curve, v_ms: float) -> IonCruise:
 
     def state(volts, t_per_m, p_per_m):
         discharge = p_per_m * span
-        ion_mass, converter = _ion_mass(d, discharge)
+        ion_mass, converter = ion_system_mass(d, discharge)
         mass = mass_breakdown(d, ion_mass_kg=ion_mass, motor_esc_kg=0.0)["total"]
         return {"v": volts, "thrust": t_per_m * span, "drag": level_drag_n(d, mass, v_ms),
                 "discharge": discharge, "converter": converter, "mass": mass}
