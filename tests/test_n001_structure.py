@@ -131,3 +131,47 @@ def test_boom_tube_holds_the_tail_load_and_weighs_about_what_was_assumed(c):
     assert sum(b["parts_kg"].values()) == pytest.approx(b["pod_kg"])
     assert 0.5 * b["assumed_pod_kg"] < b["pod_kg"] < 1.5 * b["assumed_pod_kg"]
     assert c.masses["Structure"]["fuselage pod"] == pytest.approx(b["assumed_pod_kg"])
+
+
+def test_tail_spar_fits_inside_the_panel_and_holds_the_tail_load(c):
+    t = S.tail_structure(c)
+    sp = t["spar"]
+    assert sp["od_m"] <= sp["room_m"]
+    assert sp["stress_pa"] <= S.CARBON_UD_STRESS_PA and sp["wall_m"] >= S.TAIL_SPAR_MIN_WALL_M
+    assert 2 * t["panel_load_n"] == pytest.approx(S.boom(c)["tail_load_n"])
+    assert sum(t["parts_kg"].values()) == pytest.approx(t["tail_kg"])
+    assert 0.5 * t["assumed_tail_kg"] < t["tail_kg"] < 1.5 * t["assumed_tail_kg"]
+
+
+def test_tail_keeps_its_outer_shape_with_the_control_surfaces_cut_out(c):
+    from quav import cad
+    d = c.design
+    asm = n001_cad.build(c)
+    shape = lambda n: asm.objects[n].obj.val()
+    lay = n001_cad.layout(d)
+    t = lay["tail"]
+    old = cad._panel(d.tail_section, t["root_mm"], t["tip_mm"], t["length_mm"], lay["tail_qc_x"], 0.0,
+                     t["dihedral_deg"])
+    fixed, moving = shape("tail").Volume() / 2, shape("ruddervators").Volume() / 2
+    # the kernel's volumes of these thin lofted shapes wander by about a percent
+    assert fixed + moving == pytest.approx(old.Volume(), rel=0.02)
+    assert 0.10 < moving / old.Volume() < 0.16
+    assert shape("tail").intersect(old).Volume() == pytest.approx(fixed, rel=0.02)
+    panels = (old, old.mirror("XZ"))
+    inside = [s for s in shape("tail_structure").Solids() if s.BoundingBox().ymax > 20 or s.BoundingBox().ymin < -20]
+    assert len(inside) == 6                                   # a spar and two ribs each side
+    for s in inside:
+        assert max(s.intersect(p).Volume() for p in panels) >= 0.99 * s.Volume()
+    assert shape("tail_structure").intersect(shape("ruddervators")).Volume() < 1.0
+
+
+def test_summary_carries_the_counted_weights_to_the_aircraft_and_its_balance(c):
+    sm = S.summary(c)
+    assert sm["change_kg"] == pytest.approx(sm["counted_kg"] - sm["assumed_kg"])
+    assert sm["mass_kg"] == pytest.approx(c.mass_kg + (1 + N.MARGIN_FRACTION) * sm["change_kg"])
+    assert {r["group"] for r in sm["rows"]} == {"Wing", "Wing joiners", "Body", "Tail boom", "Tail"}
+    # with nothing changed the balance is the design's own
+    assert sm["static_margin"] - N.CG_STATIC_MARGIN == pytest.approx(
+        -sm["cg_shift_m"] / c.design.mean_chord_m, abs=1e-9)
+    assert abs(sm["cg_shift_m"]) < 0.02 and abs(sm["battery_shift_m"]) < 0.05
+    assert c.mass_kg == pytest.approx(sm["design_mass_kg"])

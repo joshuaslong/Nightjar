@@ -38,14 +38,16 @@ GROUPS = [
     ("frames", "Body frames and bays", "inside the body: {frames} frames, camera well, battery tray, boom tube",
      ("body_frames", "camera_bay", "battery_tray", "boom_tube"), True),
     ("camera", "Camera", "{camera}, shown lowered", ("camera",), True),
-    ("tail", "Tail", "V-tail, two panels", ("tail",), True),
+    ("tail", "Tail", "V-tail, two panels, each with a control surface", ("tail", "ruddervators"), True),
+    ("tailparts", "Tail spars and mount", "inside the tail: a carbon tube and two ribs a side, and the boom mount",
+     ("tail_structure",), True),
     ("prop", "Propeller, folded", "blades lying back along the nose", ("prop_folded",), True),
     ("disc", "Propeller, turning", "the {prop_mm:.0f} mm disc it sweeps", ("prop_disc",), True),
     ("hook", "Bungee hook", "under the belly, {hook_mm:.0f} mm ahead of the balance point", ("launch_hook",), True),
     ("battery", "Battery", "{battery_cells} cells inside the pod", ("battery",), True),
     ("avionics", "Avionics", "autopilot and radios, inside the nose", ("avionics",), True),
 ]
-SEE_THROUGH = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left", "ailerons")   # by the page's "see inside" switch
+SEE_THROUGH = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left", "ailerons", "tail", "ruddervators")   # by the page's "see inside" switch
 
 
 def mesh(shape) -> dict:
@@ -121,8 +123,24 @@ def facts(c: N.Concept) -> list:
             ("Body weight from its parts", f"{b['pod_kg']:.2f} kg; the weight list still uses "
                                            f"the assumed {b['assumed_pod_kg']:.2f} kg"),
             ("Status", "first estimate, not checked by a structures engineer")]
+    t = S.tail_structure(c)
+    sp = t["spar"]
+    tail = [("Spars", f"carbon tube in each panel, {sp['od_m'] * 1000:.0f} mm across, {sp['wall_m'] * 1000:.1f} mm wall, "
+                      f"{sp['kg_each'] * 1000:.0f} g each"),
+            ("Sized for", f"{t['panel_load_n']:.0f} N on each panel at {S.DIVE_MS:g} m/s, safety factor included"),
+            ("Control surfaces", f"rear {1 - S.TAIL_HINGE_FRAC:.0%} of each panel"),
+            ("Tail weight from its parts", f"{t['tail_kg']:.2f} kg; assumed {t['assumed_tail_kg']:.2f} kg")]
+    sm = S.summary(c)
+    count = [(r["group"], f"{r['counted_kg']:.2f} kg counted, {r['assumed_kg']:.2f} kg assumed") for r in sm["rows"]]
+    count += [("All structure above", f"{sm['counted_kg']:.2f} kg counted, {sm['assumed_kg']:.2f} kg assumed"),
+              ("All-up weight if carried through", f"{sm['mass_kg']:.2f} kg, against {sm['design_mass_kg']:.2f} kg"),
+              ("Balance point would move", f"{abs(sm['cg_shift_m']) * 1000:.0f} mm "
+                                           f"{'forward' if sm['cg_shift_m'] < 0 else 'aft'}, stability margin "
+                                           f"{sm['static_margin']:.1%} against {sm['design_static_margin']:.0%}"),
+              ("Status", "the design still uses the assumed weights")]
     return [("Size", sizes), ("Flight", flight), ("Power", power), ("Launch", launch), ("Payload", payload),
-            ("Wing structure", wing), ("Body structure", body)]
+            ("Wing structure", wing), ("Body structure", body), ("Tail structure", tail),
+            ("Weight counted from parts", count)]
 
 
 def dimensions(c: N.Concept, meshes: dict) -> list:
@@ -169,6 +187,9 @@ def labels(c: N.Concept, meshes: dict) -> list:
         out.append({"at": [joint_x, 0, S.frame_axes_m(c.design, joint_x / 1000)[1] * 1000], "text": "Transport joint",
                     "group": "frames"})
         out.append({"at": [st["boom_start"] * 1000 + 150, 0, 0], "text": "Boom tube", "group": "frames"})
+    if "tail_structure" in meshes:
+        tb = _box(meshes, ("tail_structure",))
+        out.append({"at": [tb["x"][0] + 30, 0, S.TAIL_MOUNT_OD_M * 500], "text": "Tail mount", "group": "tailparts"})
     if "launch_hook" in meshes:
         b = _box(meshes, ("launch_hook",))
         out.append({"at": [sum(b["x"]) / 2, 0, b["z"][0]], "text": "Bungee hook", "group": "hook"})

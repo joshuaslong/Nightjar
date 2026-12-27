@@ -5,7 +5,7 @@ solids only. The fuselage is a solid body with the battery, avionics and camera
 volumes cut out; the wing is three solid panels with the solar cells as thin
 plates on top, with the ailerons cut out of the tip panels. The internal parts
 from quav.n001_structure (wing spar, ribs and joiners; body frames, camera bay,
-battery tray and boom tube) are drawn as their own parts inside those solids.
+battery tray and boom tube; tail spars, ribs and mount) are drawn as their own parts inside those solids.
 """
 import datetime
 import math
@@ -15,7 +15,7 @@ from cadquery import Compound, Vector
 
 from . import n001 as N
 from . import n001_structure as S
-from .cad import _fuselage, _panel, _section, layout
+from .cad import _fuselage, _section, layout
 from .drawing import _dim_h, _dim_v, _project
 from .geometry import section_points
 
@@ -30,6 +30,7 @@ COLOURS = {
     "avionics": (0.2, 0.6, 0.9, 0.6), "skid": (0.3, 0.3, 0.3), "launch_hook": (0.8, 0.2, 0.1),
     "ailerons": (0.84, 0.86, 0.90), "body_frames": (0.80, 0.66, 0.42), "camera_bay": (0.55, 0.62, 0.68),
     "battery_tray": (0.62, 0.52, 0.34), "boom_tube": (0.13, 0.14, 0.16),
+    "ruddervators": (0.84, 0.86, 0.90), "tail_structure": (0.30, 0.33, 0.38),
     "wing_spar": (0.13, 0.14, 0.16), "wing_ribs": (0.80, 0.66, 0.42), "wing_joiners": (0.20, 0.55, 0.50),
 }
 
@@ -192,6 +193,55 @@ def body_structure(c: N.Concept, lay, hull: cq.Shape, wing_centre: cq.Shape, wel
             "battery_tray": tray, "boom_tube": boom}
 
 
+def _tail_section(d, lay, y: float, scale: float = 1.0) -> cq.Wire:
+    """Tail section at a distance along a flat panel, optionally shrunk about its mid-chord."""
+    t = lay["tail"]
+    chord = S.tail_chord_m(t, y / 1000) * 1000
+    return _section(d.tail_section, scale * chord, lay["tail_qc_x"] - 0.25 * chord + 0.5 * (1 - scale) * chord, y, 0.0)
+
+
+def _tail_block(d, lay, gap: float = 0.0) -> cq.Shape:
+    """Everything behind the hinge line of a flat tail panel over the control surface's span."""
+    t = lay["tail"]
+    y0 = S.TAIL_SURFACE_INSET_M[0] * 1000 + gap
+    y1 = t["length_mm"] - S.TAIL_SURFACE_INSET_M[1] * 1000 - gap
+    chord = lambda y: S.tail_chord_m(t, y / 1000) * 1000
+    pts = [(lay["tail_qc_x"] + (S.TAIL_HINGE_FRAC - 0.25) * chord(y) + gap, y) for y in (y0, y1)]
+    pts += [(lay["tail_qc_x"] + 0.75 * chord(y) + 30, y) for y in (y1, y0)]
+    return cq.Workplane("XY").workplane(offset=-100).polyline(pts).close().extrude(200).val()
+
+
+def tail_parts(c: N.Concept, lay) -> dict:
+    """The V-tail with its control surfaces cut out, and what is inside it: a carbon spar tube
+    and two ribs in each panel, and the mount that clamps them to the boom."""
+    d, t = c.design, lay["tail"]
+    s = S.tail_structure(c)
+    length = t["length_mm"]
+    up = lambda sh: sh.rotate(Vector(0, 0, 0), Vector(1, 0, 0), t["dihedral_deg"])
+    pair = lambda shapes: Compound.makeCompound([x for sh in shapes for x in (up(sh), up(sh).mirror("XZ"))])
+    flat = cq.Solid.makeLoft([_tail_section(d, lay, 0.0), _tail_section(d, lay, length)])
+    block = _tail_block(d, lay)
+    surface = flat.intersect(_tail_block(d, lay, S.AILERON_GAP_M * 1000))
+    zu, zl = S.surfaces(d.tail_section, S.TAIL_SPAR_FRAC)
+
+    def spar_at(y):
+        chord = S.tail_chord_m(t, y / 1000) * 1000
+        return Vector(lay["tail_qc_x"] + (S.TAIL_SPAR_FRAC - 0.25) * chord, y, 0.5 * (zu + zl) * chord)
+    a, b = spar_at(0.0), spar_at(length - 2.0)
+    spar = cq.Solid.makeCylinder(s["spar"]["od_m"] * 500, (b - a).Length, a, b - a)
+    ribs = []
+    for y, _ in s["ribs"]:
+        y, th = y * 1000, S.TAIL_RIB_THICKNESS_M * 1000
+        rib = cq.Solid.makeLoft([_tail_section(d, lay, y, S.RIB_SCALE), _tail_section(d, lay, y + th, S.RIB_SCALE)])
+        ribs += rib.cut(block).Solids()
+    f0, f1 = S.TAIL_MOUNT_FRACS
+    x0 = lay["tail_qc_x"] + (f0 - 0.25) * t["root_mm"]
+    mount = (cq.Workplane("YZ", origin=(x0, 0, 0)).circle(S.TAIL_MOUNT_OD_M * 500).circle(S.BOOM_OD_M * 500)
+             .extrude((f1 - f0) * t["root_mm"]).val())
+    return {"tail": pair(flat.cut(block).Solids()), "ruddervators": pair(surface.Solids()),
+            "tail_structure": Compound.makeCompound([pair([spar] + ribs), mount])}
+
+
 def _folded_blades(d, r: float) -> cq.Shape:
     """Two blades folded back along the nose, one each side."""
     length = d.prop_dia_m * 500
@@ -230,9 +280,6 @@ def build(c: N.Concept) -> cq.Assembly:
     tip_r = _tilt(tip_flat.cut(_aileron_block(d, lay)), lay, joint)
     aileron_r = _tilt(tip_flat.intersect(_aileron_block(d, lay, S.AILERON_GAP_M * 1000)), lay, joint)
     cells_centre, cells_tip = _cells(c, lay)
-    t = lay["tail"]
-    tail_r = _panel(d.tail_section, t["root_mm"], t["tip_mm"], t["length_mm"],
-                    lay["tail_qc_x"], 0.0, t["dihedral_deg"])
     skid_x = cam_x - cam_r - 260
     skid = Compound.makeCompound([cq.Solid.makeBox(250, 8, N.SKID_DEPTH_M * 1000 + 8, Vector(skid_x, side * 35 - 4,
                                                                               -r - N.SKID_DEPTH_M * 1000))
@@ -243,7 +290,7 @@ def build(c: N.Concept) -> cq.Assembly:
         "wing_tip_right": tip_r,
         "wing_tip_left": tip_r.mirror("XZ"),
         "ailerons": Compound.makeCompound([aileron_r, aileron_r.mirror("XZ")]),
-        "tail": Compound.makeCompound([tail_r, tail_r.mirror("XZ")]),
+        **tail_parts(c, lay),
         "solar_cells": Compound.makeCompound([cells_centre, cells_centre.mirror("XZ"),
                                               cells_tip, cells_tip.mirror("XZ")]),
         "prop_disc": cq.Solid.makeCylinder(d.prop_dia_m * 500, 4, Vector(-12, 0, 0), Vector(1, 0, 0)),
@@ -277,7 +324,7 @@ VIEWS = {   # name: (view normal toward the viewer, page-right direction, centre
     "Front view": ((-1, 0, 0), (0, 1, 0), 900, 1160),
     "Side view": ((0, -1, 0), (1, 0, 0), 480, 1650),
 }
-OUTLINE = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left", "ailerons", "tail", "prop_disc",
+OUTLINE = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left", "ailerons", "tail", "ruddervators", "prop_disc",
            "prop_folded", "camera", "skid", "launch_hook")
 INSIDE = ("battery", "avionics")
 
