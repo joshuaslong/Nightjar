@@ -4,9 +4,9 @@ Section coordinates: wing leading edge at (0, 0), x aft, y up. The whole wing
 skin is treated as a grounded conductor. Results are per metre of span on the
 mean-chord section and are scaled by the exposed span.
 
-Not modelled: the ion wind blowing onto and over the wing (it may add skin
-friction or energise the boundary layer), so the aerodynamic polar is the
-clean one. That is the largest unknown in every number produced here.
+The thrust and drag here use the clean aerodynamic polar. What the ion wind
+does to the wing's own drag and lift is handled separately in ion_wind.py,
+from flow simulations, and applied to the thrust curve by build.wing_study.
 """
 import math
 from dataclasses import dataclass

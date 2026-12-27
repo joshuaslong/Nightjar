@@ -81,3 +81,18 @@ def test_curves_run_to_the_arcing_margin_not_a_voltage_cap(study):
 def test_study_refuses_a_grid_that_cannot_place_the_leading_edge_exactly(tmp_path):
     with pytest.raises(ValueError, match="multiple"):
         build.wing_study(tmp_path, Design(), h=0.004, margin_m=0.3)
+
+
+def test_ion_wind_is_reported_and_only_makes_closure_harder(study):
+    out, result = study
+    text = (out / "wing_ion_report.md").read_text()
+    assert "Ion wind on the wing" in text and "How far to trust it" in text
+    assert "Model output, not a measurement" in text
+    clean, wind = result["cruise"], result["cruise_wind"]
+    if clean.closes and wind.closes:
+        assert wind.voltage_v > clean.voltage_v
+        assert wind.endurance_min < clean.endurance_min
+    assert wind.closes <= clean.closes
+    capped, wind_capped = result["cruise_capped"], result["cruise_wind_capped"]
+    if not capped.closes:
+        assert not wind_capped.closes and wind_capped.shortfall_n > capped.shortfall_n
