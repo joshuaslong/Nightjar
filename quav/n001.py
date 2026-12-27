@@ -141,7 +141,7 @@ LAUNCH_HEIGHT_M = 2.0
 LAUNCH_MAX_DROP_M = 0.5        # the aircraft may settle this far below the release height
 LAUNCH_CL = 1.05               # lift coefficient held until flying speed (clean stall is 1.2)
 LAUNCH_CD0, LAUNCH_OSWALD = 0.020, 0.70   # rough polar for the launch, camera raised; assumed
-CLIMB_MS = P.CLIMB_MS
+CLIMB_MS = 3.0                 # full-power climb the motor is sized for (the study used 2)
 CLIMB_EFFICIENCY = 0.60        # battery to thrust in the climb, the repository's usual figure
 
 # --- Fuselage proportions ---------------------------------------------------------------
@@ -774,16 +774,21 @@ def variant(**constants) -> Concept:
 # The first pass of this design (pull request 7 as first opened), kept so that the second
 # pass can be set beside it: round 140 mm pod, 60 % drive efficiency assumed with the motor
 # weighed by power, and cells held further from the nose of the wing and the aileron hinge.
-FIRST_PASS = dict(LAUNCH_METHOD="hand", POD_WIDTH_M=0.14, POD_DEPTH_M=0.14, CAMERA_STROKE_M=0.025, SKID_DEPTH_M=0.040,
+FIRST_PASS = dict(LAUNCH_METHOD="hand", CLIMB_MS=P.CLIMB_MS, POD_WIDTH_M=0.14, POD_DEPTH_M=0.14, CAMERA_STROKE_M=0.025, SKID_DEPTH_M=0.040,
                   SKID_CDA_M2=3.0e-4, FIXED_CRUISE_EFFICIENCY=0.60, CELL_FRONT_FRAC=0.10,
                   HINGE_FRAC=0.75, HINGE_MARGIN_FRAC=0.03, AILERON_SPAN_FRAC=0.55)
 
 
-SECOND_PASS = dict(LAUNCH_METHOD="hand")     # everything else as now, but thrown by hand
+SECOND_PASS = dict(LAUNCH_METHOD="hand", CLIMB_MS=P.CLIMB_MS)     # everything else as now, but thrown by hand
 
 
 def first_pass() -> Concept:
     return variant(**FIRST_PASS)
+
+
+def gentle_climb() -> Concept:
+    """The bungee-launched aircraft as first proposed, with the motor sized for 2 m/s."""
+    return variant(CLIMB_MS=P.CLIMB_MS)
 
 
 def second_pass() -> Concept:

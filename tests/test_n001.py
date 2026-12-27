@@ -106,7 +106,9 @@ def test_motor_is_sized_for_the_climb_and_recovers_from_a_missed_landing(c):
     assert climbs["missed landing, air brakes in"]["climb_ms"] > 1.5
     thrust = N.thrust_at_torque_n(c.design, a.cruise_ms, c.masses["Propulsion"]["motor"])
     assert thrust == pytest.approx(N.climb_thrust_n(c.mass_kg, a.drag_n, a.cruise_ms), rel=0.01)
-    assert N.variant(CLIMB_MS=3.0).masses["Propulsion"]["motor"] > c.masses["Propulsion"]["motor"]
+    gentle = N.gentle_climb()
+    assert N.CLIMB_MS == 3.0 and gentle.masses["Propulsion"]["motor"] < c.masses["Propulsion"]["motor"]
+    assert gentle.mass_kg == pytest.approx(6.80, abs=0.01) and gentle.motor_peak_w == pytest.approx(324, abs=1)
 
 
 def test_thrust_inversion_matches_the_propeller_power_model():
