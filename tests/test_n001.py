@@ -38,7 +38,10 @@ def test_cells_stay_on_the_wing_clear_of_joints_hinges_and_each_other(c):
         y_in, y_out = sorted((abs(cell.y_m), abs(cell.y_m + N.CELL_SPAN_M)))
         back = cell.x_frac + N.CELL_STRIP_M / cell.chord_m
         assert cell.x_frac >= N.CELL_FRONT_FRAC - 1e-9
-        assert back <= (N.HINGE_FRAC - N.HINGE_MARGIN_FRAC if y_out > ail else N.CELL_BACK_FRAC) + 1e-9
+        if cell.x_frac >= N.HINGE_FRAC:      # a strip on the aileron itself
+            assert y_in >= ail - 1e-9 and back <= N.AILERON_CELL_BACK_FRAC + 1e-9
+        else:
+            assert back <= (N.HINGE_FRAC - N.HINGE_MARGIN_FRAC if y_out > ail else N.CELL_BACK_FRAC) + 1e-9
         assert y_in >= N.ROOT_KEEPOUT_M - 1e-9 and y_out <= half - N.TIP_KEEPOUT_M + 1e-9
         assert y_out <= joint - N.JOINT_KEEPOUT_M + 1e-9 or y_in >= joint + N.JOINT_KEEPOUT_M - 1e-9
         assert cell.chord_m <= N.chord_at(d, y_in) + 1e-9      # placed on the shorter chord
@@ -64,7 +67,7 @@ def test_battery_is_thirty_real_cells_within_their_current_rating(c):
     assert c.motor_peak_w / b["empty_v"] < b["max_a"]
     assert c.aircraft.battery_wh == b["wh"]
     pack = N.battery_pack_dims()
-    assert math.hypot(pack["width_m"], pack["height_m"]) < c.design.fuselage_dia_m
+    assert pack["width_m"] < N.POD_WIDTH_M - 0.02 and pack["height_m"] < N.POD_DEPTH_M / 2
 
 
 def test_hand_launch_closes_at_the_assumed_throw_and_fails_on_a_weak_one(c):
@@ -72,7 +75,7 @@ def test_hand_launch_closes_at_the_assumed_throw_and_fails_on_a_weak_one(c):
     weak = N.launch(c.design, c.mass_kg, c.motor_peak_w, v0=5.0)
     strong = N.launch(c.design, c.mass_kg, c.motor_peak_w, v0=9.0)
     assert weak["lowest_m"] < -N.LAUNCH_HEIGHT_M < c.launch["lowest_m"] <= strong["lowest_m"]
-    climb = (c.motor_peak_w * 0.6 - c.aircraft.drag_n * c.aircraft.cruise_ms) / (c.mass_kg * G)
+    climb = (c.motor_peak_w * N.CLIMB_EFFICIENCY - c.aircraft.drag_n * c.aircraft.cruise_ms) / (c.mass_kg * G)
     assert climb >= N.CLIMB_MS
 
 
@@ -103,6 +106,43 @@ def test_endurance_follows_the_seasons_and_sits_below_the_study(c):
     assert c.mass_kg > study.mass_kg and c.aircraft.load_w > study.load_w
 
 
+def test_camera_retracts_completely_into_the_deeper_pod(c):
+    assert N.CAMERA_STROKE_M > N.CAMERA_BALL_BELOW_M
+    top_when_raised = N.CAMERA_HEIGHT_M - N.CAMERA_BALL_BELOW_M + N.CAMERA_STROKE_M
+    assert top_when_raised < N.POD_DEPTH_M - 0.005
+    assert N.POD_WIDTH_M > N.CAMERA_WIDTH_M + 0.03
+    assert c.design.fuselage_dia_m == pytest.approx((N.POD_WIDTH_M + N.POD_DEPTH_M) / 2)
+
+
+def test_drive_chain_multiplies_out_and_reproduces_the_reference_motor(c):
+    dr = N.cruise_drive(c)
+    assert dr["total"] == pytest.approx(dr["prop"] * dr["motor"] * dr["esc"])
+    assert dr["electrical_w"] == pytest.approx(c.aircraft.propulsion_w)
+    assert 0.5 < dr["total"] < 0.7 and dr["prop"] < 0.9
+    # The reference motor at its published idle point: all of its input is the idle loss.
+    idle_w = N.MOTOR_REF_LOSS_NM * 170.0 * 22.0 * 2 * math.pi / 60.0
+    assert idle_w == pytest.approx(0.4 * 22.0)
+    assert N.MOTOR_REF_PEAK_NM == pytest.approx(0.84, abs=0.01)
+
+
+def test_motor_is_sized_by_launch_torque(c):
+    torque = N.launch_torque_nm(c.design, c.motor_peak_w)
+    motor = c.masses["Propulsion"]["motor"]
+    assert motor == pytest.approx(N.MOTOR_REF_KG * torque / N.MOTOR_REF_PEAK_NM)
+    small = N.variant(PROP_DIA_PER_SPAN=0.5 / c.design.span_m)
+    assert small.masses["Propulsion"]["motor"] < motor
+
+
+def test_first_pass_is_reproduced_and_the_second_pass_is_set_beside_it(c):
+    first = N.first_pass()
+    assert first.mass_kg == pytest.approx(6.63, abs=0.01)
+    assert len(first.cells) == 84 and first.motor_peak_w == 540.0
+    assert N.days(first)["midsummer"].endurance_h == pytest.approx(14.0, abs=0.05)
+    assert N.FIXED_CRUISE_EFFICIENCY is None and N.POD_DEPTH_M == 0.18
+    assert len(c.cells) > len(first.cells)
+    assert c.mass_kg > first.mass_kg and c.motor_peak_w >= first.motor_peak_w
+
+
 def test_drag_table_sums_to_the_cruise_drag_and_glide_is_better_than_twenty(c):
     assert sum(N.drag_table(c).values()) == pytest.approx(c.aircraft.drag_n, rel=1e-9)
     g = N.glide(c)
@@ -128,9 +168,9 @@ def test_longest_transport_piece_is_the_wing_centre_panel(c):
 
 
 def test_variant_restores_the_assumptions(c):
-    before = N.PROP_EFFICIENCY
-    better = N.variant(PROP_EFFICIENCY=0.70)
-    assert N.PROP_EFFICIENCY == before
+    before = N.BLADE_LIFT_TO_DRAG
+    better = N.variant(BLADE_LIFT_TO_DRAG=30.0)
+    assert N.BLADE_LIFT_TO_DRAG == before
     assert better.aircraft.load_w < c.aircraft.load_w
     assert N.concept().mass_kg == pytest.approx(c.mass_kg)
 
@@ -154,7 +194,7 @@ def test_report_model_and_drawing_are_written(out):
         assert (out / name).stat().st_size > 0, name
     text = (out / "n001_report.md").read_text()
     for phrase in ("unarmed", "Nothing here has been built or measured", "Sizing study",
-                   "least certain", "Assumptions to check"):
+                   "least certain", "Assumptions to check", "First pass", "Second pass"):
         assert phrase in text
     assert "nan" not in text.lower().split() and "{" not in text
 

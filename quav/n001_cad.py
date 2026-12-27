@@ -73,9 +73,9 @@ def _cells(c: N.Concept, lay) -> tuple[cq.Shape, cq.Shape]:
     return Compound.makeCompound(centre), _tilt(Compound.makeCompound(tip), lay, joint)
 
 
-def _folded_blades(d, lay) -> cq.Shape:
+def _folded_blades(d, r: float) -> cq.Shape:
     """Two blades folded back along the nose, one each side."""
-    length, r = d.prop_dia_m * 500, lay["radius"]
+    length = d.prop_dia_m * 500
     blades = [cq.Solid.makeBox(length - 25, 4, 38, Vector(35, side * (r + 4) - 2, -19))
               for side in (1, -1)]
     return Compound.makeCompound(blades)
@@ -84,7 +84,7 @@ def _folded_blades(d, lay) -> cq.Shape:
 def build(c: N.Concept) -> cq.Assembly:
     d, lay = c.design, layout(c.design)
     st = c.balance["stations"]
-    r = lay["radius"]
+    ry, r = N.POD_WIDTH_M * 500, N.POD_DEPTH_M * 500     # half width; half depth, used as r below
     joint, half = N.joint_y_m(d) * 1000, d.span_m * 500
     pack = N.battery_pack_dims()
     b0 = c.balance["battery_span_m"][0] * 1000
@@ -93,13 +93,18 @@ def build(c: N.Concept) -> cq.Assembly:
     av_x = st["nose_end"] * 1000 + 10
     avionics = cq.Solid.makeBox(100, 80, 45, Vector(av_x, -40, -10))
     cam_x, cam_r = st["camera"] * 1000, N.CAMERA_WIDTH_M * 500
-    well = cq.Solid.makeCylinder(cam_r + 5, r + 40, Vector(cam_x, 0, -r - 5), Vector(0, 0, 1))
+    well_top = -r + (N.CAMERA_HEIGHT_M - N.CAMERA_BALL_BELOW_M + N.CAMERA_STROKE_M) * 1000 + 3
+    well = (cq.Solid.makeCylinder(cam_r + 5, r + 5 + 20, Vector(cam_x, 0, -r - 5), Vector(0, 0, 1))
+            .fuse(cq.Solid.makeCylinder(cam_r * 0.8, well_top - 20, Vector(cam_x, 0, 20), Vector(0, 0, 1))))
     ball_z = -r - N.CAMERA_BALL_BELOW_M * 1000 + cam_r
     camera = Compound.makeCompound([
         cq.Solid.makeSphere(cam_r, Vector(cam_x, 0, ball_z), angleDegrees1=-90, angleDegrees2=90),
         cq.Solid.makeCylinder(cam_r * 0.8, N.CAMERA_HEIGHT_M * 1000 - 2 * cam_r,
                               Vector(cam_x, 0, ball_z + cam_r * 0.6), Vector(0, 0, 1))])
-    fuselage = _fuselage(d, lay).cut(battery).cut(avionics).cut(well)
+    # The drag and mass sums use a round body of the same girth; here it is squeezed to the
+    # real oval. The tail boom is squeezed with it, which is harmless at this level.
+    oval = cq.Matrix([[1, 0, 0, 0], [0, ry / lay["radius"], 0, 0], [0, 0, r / lay["radius"], 0]])
+    fuselage = _fuselage(d, lay).transformGeometry(oval).cut(battery).cut(avionics).cut(well)
     centre_r = _wing_strip(d, lay, 0.0, joint)
     tip_r = _tilt(_wing_strip(d, lay, joint, half), lay, joint)
     cells_centre, cells_tip = _cells(c, lay)
@@ -119,7 +124,7 @@ def build(c: N.Concept) -> cq.Assembly:
         "solar_cells": Compound.makeCompound([cells_centre, cells_centre.mirror("XZ"),
                                               cells_tip, cells_tip.mirror("XZ")]),
         "prop_disc": cq.Solid.makeCylinder(d.prop_dia_m * 500, 4, Vector(-12, 0, 0), Vector(1, 0, 0)),
-        "prop_folded": _folded_blades(d, lay),
+        "prop_folded": _folded_blades(d, ry),
         "camera": camera,
         "battery": battery,
         "avionics": avionics,
@@ -187,8 +192,8 @@ def three_view(asm: cq.Assembly, c: N.Concept, path: str) -> None:
     out.append(_dim_v(x2 + 25, y1, y2, f"{round(bb.ylen)}"))
 
     st = c.balance["stations"]
-    r = d.fuselage_dia_m * 500
-    notes = [("camera ball, lowered", st["camera"] * 1000, -r - 60, 0, 78),
+    r = N.POD_DEPTH_M * 500
+    notes = [("camera ball, lowered", st["camera"] * 1000, -r - N.CAMERA_BALL_BELOW_M * 1000, 0, 78),
              ("battery", c.balance["battery_x_m"] * 1000, -r, 70, 110),
              ("folded blades", 200, 19, 50, -60),
              (f"propeller {round(d.prop_dia_m * 1000)}", 0, d.prop_dia_m * 400, 30, 12)]

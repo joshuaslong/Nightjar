@@ -5,7 +5,7 @@ import sys
 
 from . import n001 as N
 from . import patrol as P
-from .sizing import BATTERY_USABLE, G, PROP_EFFICIENCY, RHO, STRUCTURE_FRACTION
+from .sizing import BATTERY_USABLE, G, RHO, STRUCTURE_FRACTION
 
 SEASON_COLOURS = {"midsummer": "#c8553d", "equinox": "#5b8c3a", "midwinter": "#1b6ca8"}
 THROWS_MS = (6.0, 7.0, 8.0)
@@ -16,6 +16,8 @@ SOURCES = [
      "https://midsummerwholesale.co.uk/pdfs/sunpower-back-contact-gen3-solar-cell-ds-en-a4-m3.pdf"),
     ("LG INR21700-M58T, independent test thread: 20.3 Wh at 0.2C, 70.8 g bare",
      "https://budgetlightforum.com/t/lg-inr21700-m58t-5570-mah/70609"),
+    ("T-Motor MN5008 KV170 maker's page: 128 g, 0.27 ohm, 0.4 A idle at 22 V, 15 A and 720 W for 180 s",
+     "https://www.ligpower.com/product/mn5008-kv170-motor-antigravity-type.html"),
     ("AeroVironment Puma 3 AE data sheet (2025): 7.1 kg, 2.8 m, hand-launched, deep-stall landing",
      "https://avinc.com/images/uploads/product_docs/2025_Puma_3_Datasheet_250211_v01.pdf"),
 ]
@@ -35,34 +37,86 @@ def stall_ms(c: N.Concept) -> float:
     return math.sqrt(2 * c.mass_kg * G / (RHO * c.aircraft.wing_area_m2 * c.design.cl_max))
 
 
-def headline_table(c: N.Concept, study: P.Aircraft) -> str:
-    a, d = c.aircraft, N.days(c)
+def _column(c: N.Concept) -> list:
+    a, d, n, g = c.aircraft, N.days(c), N.noise(c), N.glide(c)
+    return [f"{a.mass_kg:.1f} kg ({a.mass_kg * P.LB_PER_KG:.1f} lb)", f"{a.span_m:.2f} m",
+            f"{a.wing_area_m2:.2f} m2", f"{a.battery_wh:.0f} Wh",
+            f"{c.cell_area_m2 / a.wing_area_m2:.0%}", f"{d['midsummer'].peak_w:.0f} W",
+            f"{a.drag_n:.2f} N", f"{a.drag_n * a.cruise_ms / a.propulsion_w:.0%}", f"{a.load_w:.0f} W",
+            f"{d['midsummer'].endurance_h:.1f} h", f"{d['equinox'].endurance_h:.1f} h",
+            f"{d['midwinter'].endurance_h:.1f} h", f"{N.dark_hours(c):.1f} h",
+            f"{n['heights'][120.0]['cruise_dba']:.0f} dBA", f"{n['heights'][120.0]['glide_db']:.0f} dB",
+            f"{g['min_per_200m']:.1f} min", f"{c.motor_peak_w:.0f} W",
+            f"{c.masses['Propulsion']['motor'] * 1000:.0f} g"]
+
+
+def headline_table(c: N.Concept, study: P.Aircraft, first: N.Concept) -> str:
     sd = {s: P.best_day(study, s) for s in P.SEASONS}
-    noise, sn = N.noise(c), P.ground_noise(study, 120.0)
-    g = N.glide(c)
-    rows = [
-        ("All-up weight", f"{study.mass_kg:.1f} kg ({study.mass_kg * P.LB_PER_KG:.0f} lb)",
-         f"{a.mass_kg:.1f} kg ({a.mass_kg * P.LB_PER_KG:.1f} lb)"),
-        ("Wingspan", f"{study.span_m:.2f} m", f"{a.span_m:.2f} m ({a.span_m * P.FT_PER_M:.1f} ft)"),
-        ("Wing area", f"{study.wing_area_m2:.2f} m2", f"{a.wing_area_m2:.2f} m2"),
-        ("Battery", f"{study.battery_wh:.0f} Wh", f"{a.battery_wh:.0f} Wh"),
-        ("Solar cells, share of wing", f"{study.solar_area_m2 / study.wing_area_m2:.0%}",
-         f"{c.cell_area_m2 / a.wing_area_m2:.0%}"),
-        ("Solar output, midsummer noon", f"{sd['midsummer'].peak_w:.0f} W", f"{d['midsummer'].peak_w:.0f} W"),
-        ("Cruise drag at 13 m/s", f"{study.drag_n:.2f} N", f"{a.drag_n:.2f} N"),
-        ("Total electrical draw in cruise", f"{study.load_w:.0f} W", f"{a.load_w:.0f} W"),
-        ("Midsummer clear day", f"{sd['midsummer'].endurance_h:.1f} h", f"{d['midsummer'].endurance_h:.1f} h"),
-        ("Equinox clear day", f"{sd['equinox'].endurance_h:.1f} h", f"{d['equinox'].endurance_h:.1f} h"),
-        ("Midwinter clear day", f"{sd['midwinter'].endurance_h:.1f} h", f"{d['midwinter'].endurance_h:.1f} h"),
-        ("In the dark, battery alone", f"{study.battery_hours:.1f} h", f"{N.dark_hours(c):.1f} h"),
-        ("Propeller noise below, cruise at 120 m", f"{sn['prop_dba']:.0f} dBA",
-         f"{noise['heights'][120.0]['cruise_dba']:.0f} dBA"),
-        ("Gliding noise below at 120 m", f"{sn['airframe_db']:.0f} dB",
-         f"{noise['heights'][120.0]['glide_db']:.0f} dB"),
-        ("Silent glide per 200 m of height", f"{200 / study.glide_sink_ms / 60:.1f} min",
-         f"{g['min_per_200m']:.1f} min"),
-    ]
-    return _table(["", "Sizing study", "N-001 concept"], rows)
+    sn = P.ground_noise(study, 120.0)
+    labels = ["All-up weight", "Wingspan", "Wing area", "Battery", "Solar cells, share of wing",
+              "Solar output, midsummer noon", "Cruise drag at 13 m/s", "Battery to thrust, cruise",
+              "Total electrical draw in cruise", "Midsummer clear day", "Equinox clear day",
+              "Midwinter clear day", "In the dark, battery alone",
+              "Propeller noise below, cruise at 120 m", "Gliding noise below at 120 m",
+              "Silent glide per 200 m of height", "Motor power for the hand launch", "Motor weight"]
+    theirs = [f"{study.mass_kg:.1f} kg ({study.mass_kg * P.LB_PER_KG:.1f} lb)", f"{study.span_m:.2f} m",
+              f"{study.wing_area_m2:.2f} m2", f"{study.battery_wh:.0f} Wh",
+              f"{study.solar_area_m2 / study.wing_area_m2:.0%}", f"{sd['midsummer'].peak_w:.0f} W",
+              f"{study.drag_n:.2f} N", "60% assumed", f"{study.load_w:.0f} W",
+              f"{sd['midsummer'].endurance_h:.1f} h", f"{sd['equinox'].endurance_h:.1f} h",
+              f"{sd['midwinter'].endurance_h:.1f} h", f"{study.battery_hours:.1f} h",
+              f"{sn['prop_dba']:.0f} dBA", f"{sn['airframe_db']:.0f} dB",
+              f"{200 / study.glide_sink_ms / 60:.1f} min", "not sized",
+              f"{study.masses['motor'] * 1000:.0f} g"]
+    one = _column(first)
+    one[7] = "60% assumed"
+    return _table(["", "Sizing study", "First pass", "Second pass (this design)"],
+                  list(zip(labels, theirs, one, _column(c))))
+
+
+STEPS = [
+    ("First pass", {}),
+    ("Deeper pod only", dict(POD_WIDTH_M=N.POD_WIDTH_M, POD_DEPTH_M=N.POD_DEPTH_M,
+                             CAMERA_STROKE_M=N.CAMERA_STROKE_M, SKID_DEPTH_M=N.SKID_DEPTH_M,
+                             SKID_CDA_M2=N.SKID_CDA_M2)),
+    ("More cells only", dict(CELL_FRONT_FRAC=N.CELL_FRONT_FRAC, HINGE_FRAC=N.HINGE_FRAC,
+                             HINGE_MARGIN_FRAC=N.HINGE_MARGIN_FRAC,
+                             AILERON_SPAN_FRAC=N.AILERON_SPAN_FRAC)),
+    ("Motor and propeller as real parts only", dict(FIXED_CRUISE_EFFICIENCY=None)),
+]
+
+
+def steps_table(c: N.Concept) -> str:
+    def row(label, v):
+        d, a = N.days(v), v.aircraft
+        return (label, f"{v.mass_kg:.2f}", f"{v.design.span_m:.2f}", len(v.cells), f"{a.drag_n:.2f}",
+                f"{a.load_w:.0f}", f"{d['midsummer'].endurance_h:.1f}", f"{d['midwinter'].endurance_h:.1f}",
+                f"{N.noise(v)['heights'][120.0]['cruise_dba']:.1f}", f"{v.motor_peak_w:.0f}")
+    rows = [row(label, N.variant(**{**N.FIRST_PASS, **change})) for label, change in STEPS]
+    rows.append(row("**Second pass: all three**", c))
+    return _table(["Change from the first pass", "Weight (kg)", "Span (m)", "Cell strips", "Cruise drag (N)",
+                   "Draw (W)", "Midsummer (h)", "Midwinter (h)", "Propeller noise at 120 m (dBA)",
+                   "Launch motor (W)"], rows)
+
+
+def drive_table(c: N.Concept) -> str:
+    dr = N.cruise_drive(c)
+    rows = [("Propeller", f"{dr['prop']:.0%}", "momentum loss, blade drag at 75 % radius, 3 % for tip and hub"),
+            ("Motor", f"{dr['motor']:.0%}", f"{dr['torque_nm']:.2f} N m at {dr['rpm']:.0f} rpm; copper and running losses scaled from the {N.MOTOR_REF_NAME}"),
+            ("Speed controller", f"{dr['esc']:.0%}", "assumed"),
+            ("**Battery to thrust**", f"**{dr['total']:.0%}**", "the repository has assumed 60 % since NJ-1")]
+    return _table(["Stage", "Efficiency in cruise", "Basis"], rows)
+
+
+def launch_compare(c: N.Concept, first: N.Concept) -> str:
+    rows = []
+    for label, v in (("First pass", first), ("Second pass", c)):
+        drops = [max(0.0, -N.launch(v.design, v.mass_kg, v.motor_peak_w, v0=t)["lowest_m"]) for t in THROWS_MS]
+        rows.append((label, f"{v.mass_kg:.1f} kg", f"{v.motor_peak_w:.0f} W",
+                     f"{N.launch_torque_nm(v.design, v.motor_peak_w):.1f} N m",
+                     f"{v.launch['static_thrust_n']:.0f} N") + tuple(f"{x:.1f} m" for x in drops))
+    return _table(["", "Weight", "Motor power needed", "Motor torque at launch", "Static thrust"]
+                  + [f"Height lost, {t:.0f} m/s throw" for t in THROWS_MS], rows)
 
 
 def mass_table(c: N.Concept, study: P.Aircraft) -> str:
@@ -122,10 +176,18 @@ def noise_table(c: N.Concept) -> str:
 
 
 def prop_table(c: N.Concept) -> str:
-    rows = [(f"{r['dia_m'] * 1000:.0f} mm ({r['dia_m'] / 0.0254:.0f} in)" + (" (chosen)" if r["chosen"] else ""),
-             f"{r['rpm']:.0f}", f"{r['tip_ms']:.0f}", f"{r['dba_120m']:.0f}")
-            for r in N.prop_trade(c)]
-    return _table(["Propeller diameter", "Cruise rpm", "Tip speed (m/s)", "Noise below at 120 m (dBA)"], rows)
+    rows = []
+    for r in N.prop_trade(c):
+        v = c if r["chosen"] else N.variant(PROP_DIA_PER_SPAN=r["dia_m"] / c.design.span_m)
+        dr, d = N.cruise_drive(v), N.days(v)
+        ok = v.balance["camera_clear_of_wing"] and v.balance["battery_fits"]
+        rows.append((f"{r['dia_m'] * 1000:.0f} mm ({r['dia_m'] / 0.0254:.0f} in)" + (" (chosen)" if r["chosen"] else ""),
+                     f"{dr['rpm']:.0f}", f"{N.noise(v)['heights'][120.0]['cruise_dba']:.0f}",
+                     f"{v.masses['Propulsion']['motor'] * 1000:.0f}", f"{v.motor_peak_w:.0f}",
+                     f"{dr['total']:.0%}", f"{v.mass_kg:.2f}", f"{d['midsummer'].endurance_h:.1f}",
+                     "" if ok else "folded blades reach the camera"))
+    return _table(["Propeller diameter", "Cruise rpm", "Noise below at 120 m (dBA)", "Motor (g)",
+                   "Launch power (W)", "Battery to thrust", "Aircraft (kg)", "Midsummer (h)", "Note"], rows)
 
 
 def launch_table(c: N.Concept) -> str:
@@ -151,12 +213,11 @@ def transport_table(c: N.Concept) -> str:
 
 
 SENSITIVITIES = [
-    ("As designed", {}),
-    ("Cells also on the ailerons and up to 6 % of chord", dict(AILERON_SPAN_FRAC=0.0, CELL_FRONT_FRAC=0.06)),
-    ("Motor and propeller 70 % efficient instead of 60 %", dict(PROP_EFFICIENCY=0.70)),
+    ("Second pass as designed", {}),
+    ("Bungee or rail launch only: motor sized for the climb, not the throw", dict(LAUNCH_MAX_DROP_M=99.0)),
+    ("Best-case blades and controller (blade lift-to-drag 30, controller 96 %)",
+     dict(BLADE_LIFT_TO_DRAG=30.0, ESC_EFFICIENCY=0.96)),
     ("No growth allowance", dict(MARGIN_FRACTION=0.0)),
-    ("All three together", dict(AILERON_SPAN_FRAC=0.0, CELL_FRONT_FRAC=0.06, PROP_EFFICIENCY=0.70,
-                                MARGIN_FRACTION=0.0)),
     ("24-cell battery instead of 30", dict(PARALLEL=4)),
 ]
 
@@ -208,7 +269,12 @@ def report(c: N.Concept | None = None, drawing: str = "n001_three_view.svg",
     wires = N.strings(c.cells)
     pack = N.battery_pack_dims()
     sd = P.best_day(study, "midsummer")
-    climb_w = (N.CLIMB_MS * c.mass_kg * G + a.drag_n * a.cruise_ms) / PROP_EFFICIENCY
+    climb_w = (N.CLIMB_MS * c.mass_kg * G + a.drag_n * a.cruise_ms) / N.CLIMB_EFFICIENCY
+    first = N.first_pass()
+    fd = N.days(first)
+    dr = N.cruise_drive(c)
+    on_ailerons = sum(1 for cell in c.cells if cell.x_frac >= N.HINGE_FRAC)
+    aileron_chord = (1 - N.HINGE_FRAC) * N.chord_at(d, N.aileron_start_y_m(d))
     cruise_a = a.load_w / bat["nominal_v"]
     full_a = c.motor_peak_w / bat["nominal_v"]
     structure = c.group_kg["Structure"]
@@ -216,7 +282,7 @@ def report(c: N.Concept | None = None, drawing: str = "n001_three_view.svg",
     joint = N.joint_y_m(d)
     ail_len = d.span_m / 2 - N.aileron_start_y_m(d)
     case_len = max(t[1] for t in N.transport(c))
-    return f"""# N-001: first concept design of the solar observation aircraft
+    return f"""# N-001: concept design of the solar observation aircraft, second pass
 
 Date: 2026-12-27. Model: `quav/n001.py`, 3D model and drawing from `quav/n001_cad.py`, this report
 from `quav/n001_report.py`. Every figure is model output at sea-level density under a clear sky at
@@ -227,24 +293,36 @@ a camera.
 
 ## Answer
 
-**With real parts the aircraft comes out at {a.mass_kg:.1f} kg and {a.span_m:.1f} m, not {study.mass_kg:.1f} kg and
-{study.span_m:.1f} m, and it flies {days['midsummer'].endurance_h:.0f} hours on a clear midsummer day, not {sd.endurance_h:.0f}.**
-It still flies sunrise to sunset in summer and is still quiet. It should still launch by hand,
-but that is the least certain part and it carries a bungee hook as a fallback. The
-sizing study used shares of weight; this design lists each part, and three things moved:
+**N-001 comes out at {a.mass_kg:.1f} kg and {a.span_m:.1f} m span and flies {days['midsummer'].endurance_h:.0f} hours on a clear midsummer
+day and {days['midwinter'].endurance_h:.0f} in midwinter.** The sizing study, which worked in shares of weight, said {study.mass_kg:.1f} kg,
+{study.span_m:.1f} m and {sd.endurance_h:.0f} hours. It still flies sunrise to sunset in summer and is still quiet. It should
+still launch by hand, but that is the least certain part and it carries a bungee hook as a fallback.
 
-1. **Fewer solar cells fit than the study assumed.** Whole cell strips placed between the curved
-   nose of the wing and the ailerons cover {c.cell_area_m2 / a.wing_area_m2:.0%} of the wing, against {study.solar_area_m2 / study.wing_area_m2:.0%} assumed.
-   Noon output in midsummer is {days['midsummer'].peak_w:.0f} W against {sd.peak_w:.0f} W.
-2. **It weighs {a.mass_kg - study.mass_kg:.1f} kg more.** A real 30-cell battery, a motor big enough for a hand
-   launch, a propeller, and a 3 % growth allowance that the study did not carry. The wing grows
-   to keep the 10 m/s stall speed.
-3. **It draws more power.** The camera maker publishes {N.CAMERA_W:.0f} W for the camera alone; the study
-   allowed 15 W for camera and video link together. Total draw is {a.load_w:.0f} W against {study.load_w:.0f} W.
+This is the second pass. The first pass listed real parts and found three gaps from the study:
+fewer solar cells fit than assumed, the parts weigh more, and the camera alone draws the power
+the study allowed for camera and video link. The second pass made the three changes asked for:
 
-{headline_table(c, study)}
+1. **Deeper pod: done, and it works.** The pod is now {N.POD_WIDTH_M * 1000:.0f} mm wide and {N.POD_DEPTH_M * 1000:.0f} mm deep, and the
+   camera retracts completely for launch and landing. It costs weight and a little drag.
+2. **Motor and propeller matched as real parts: no gain.** I had hoped for 70 % from battery to
+   thrust. Worked out from a real motor's data it is {dr['total']:.0%}, about the 60 % the repository
+   always assumed. The same sums show the first pass's motor was too light by half: a large
+   slow propeller needs torque, and torque is what makes a motor heavy. The motor goes from
+   {first.masses['Propulsion']['motor'] * 1000:.0f} g to {c.masses['Propulsion']['motor'] * 1000:.0f} g.
+3. **More solar cells: a small gain.** {len(c.cells)} strips against {len(first.cells)}. {"No strip fits on the ailerons themselves" if on_ailerons == 0 else f"{on_ailerons} strips sit on the ailerons themselves"}:
+   they are at most {aileron_chord * 1000:.0f} mm wide and a strip is {N.CELL_STRIP_M * 1000:.0f} mm. The gain came from moving the hinge
+   back, shortening the ailerons and starting the cells nearer the nose of the wing.
 
-The gap can mostly be closed, and the section "What would buy the hours back" says how.
+**Net: the camera is now safe, endurance is unchanged within a few minutes, the aircraft is
+{a.mass_kg - first.mass_kg:.2f} kg heavier, and the hand launch is a little harder.**
+
+{headline_table(c, study, first)}
+
+### What each change did
+
+{steps_table(c)}
+
+Each row applies one change to the first pass and lets the wing regrow to hold the 10 m/s stall.
 
 ## Layout
 
@@ -261,7 +339,7 @@ The 3D model is `n001.step` (written by the command at the end; it is not stored
   There are no flaps, so that the centre panel can carry cells to {N.CELL_BACK_FRAC:.0%} of its chord.
 - **Tail:** V-tail, two panels {tail['length_mm']:.0f} mm long at {tail['dihedral_deg']:.0f} degrees, {tail['area_m2']:.2f} m2 in total, on a
   {d.tail_arm_m:.2f} m arm. It stays clear of the ground in a belly landing.
-- **Fuselage:** {d.fuselage_len_m:.2f} m long, {d.fuselage_dia_m * 1000:.0f} mm across. From the nose: motor, avionics,
+- **Fuselage:** {d.fuselage_len_m:.2f} m long, an oval pod {N.POD_WIDTH_M * 1000:.0f} mm wide and {N.POD_DEPTH_M * 1000:.0f} mm deep. From the nose: motor, avionics,
   camera, battery under the wing, then the tail cone and boom.
 
 ### Layouts considered
@@ -342,16 +420,30 @@ find published.
   along the nose, where their tips end {N.BLADE_CLEARANCE_M * 1000:.0f} mm short of the camera wherever the propeller
   happens to stop (blade tips at {st['folded_blade_tip'] * 1000:.0f} mm from the nose, camera centre at {st['camera'] * 1000:.0f} mm). NJ-1's drag study put
   a stopped but unfolded propeller at about the drag of the whole aircraft, which is why it folds.
-- **Motor:** {c.motor_peak_w:.0f} W for the few seconds of a hand launch. A steady climb at {N.CLIMB_MS:g} m/s needs
-  {climb_w:.0f} W and cruise needs {a.propulsion_w:.0f} W.
+- **Motor:** a direct-drive outrunner of about {c.masses['Propulsion']['motor'] * 1000:.0f} g, giving {c.motor_peak_w:.0f} W and
+  {N.launch_torque_nm(d, c.motor_peak_w):.1f} N m for the few seconds of a hand launch. A steady climb at {N.CLIMB_MS:g} m/s needs {climb_w:.0f} W and
+  cruise needs {a.propulsion_w:.0f} W. Its weight is scaled from the {N.MOTOR_REF_NAME} (128 g, 0.84 N m
+  for three minutes) by the torque the launch needs; no specific motor of this size is chosen yet.
 - **Gliding:** with the propeller folded the aircraft sinks at {g['sink_ms']:.2f} m/s at {a.cruise_ms:.0f} m/s, a glide
   ratio of {g['ratio']:.0f}, which is {g['min_per_200m']:.1f} minutes of silent flight for every 200 m of height.
 
+### Battery to thrust
+
+{drive_table(c)}
+
+The hoped-for 70 % does not appear. A quiet propeller is a large, slow one, and a large slow
+propeller asks its motor for high torque at low speed, which is where a direct-drive motor
+wastes most as heat in its windings. The blade figure (lift to drag of {N.BLADE_LIFT_TO_DRAG:g}) and the
+controller figure are assumptions; a thrust stand would settle both.
+
+### Propeller size against motor, noise and endurance
+
 {prop_table(c)}
 
-A larger propeller is quieter in the model, by about 1.5 dB per 100 mm. I kept the study's
-proportion (a fifth of the span): folding blades much over 700 mm are hard to buy, and every
-extra 50 mm of blade pushes the camera, and so the wing, 50 mm further back.
+Endurance barely moves with propeller size: a smaller propeller needs a lighter motor but is a
+little less efficient, and the two cancel. Noise does move, by about 2 dB per 100 mm. So the
+propeller is chosen for quietness, at the study's proportion of a fifth of the span. Going
+larger pushes the folded blade tips into the camera.
 
 ## Camera bay
 
@@ -362,12 +454,11 @@ extra 50 mm of blade pushes the camera, and so the wing, 50 mm further back.
   {(st['wing_le'] - bal['camera_span_m'][1]) * 1000:.0f} mm ahead of the wing, so that there is room above it to lift it. The nose is
   {(N.FUSELAGE_LEN_PER_SPAN - P.FUSELAGE_LEN_PER_SPAN) * d.span_m * 1000:.0f} mm longer than NJ-1's proportions to make that gap. The camera is {(bal['cg_x_m'] - st['camera']) * 1000:.0f} mm ahead
   of the centre of gravity, so a lighter camera needs the battery slid forward to rebalance.
-- **Lift:** the camera rides on a servo lift with only {N.CAMERA_STROKE_M * 1000:.0f} mm of travel, which is all a
-  round {d.fuselage_dia_m * 1000:.0f} mm pod allows above a {N.CAMERA_HEIGHT_M * 1000:.0f} mm camera. Lowered for flight, {N.CAMERA_BALL_BELOW_M * 1000:.0f} mm of the
-  ball is in the airflow. Raised for launch and landing, {(N.CAMERA_BALL_BELOW_M - N.CAMERA_STROKE_M) * 1000:.0f} mm still shows, behind two
-  skid rails {N.SKID_DEPTH_M * 1000:.0f} mm deep. **That is thin protection for the most expensive part.** A pod made
-  30 mm deeper at the camera would let the ball retract fully; it is the first change I would
-  make in the next pass.
+- **Lift:** the camera rides on a servo lift with {N.CAMERA_STROKE_M * 1000:.0f} mm of travel. Lowered for flight, {N.CAMERA_BALL_BELOW_M * 1000:.0f} mm
+  of the ball is in the airflow. Raised for launch and landing, the whole camera is inside the
+  pod, {(N.CAMERA_STROKE_M - N.CAMERA_BALL_BELOW_M) * 1000:.0f} mm above the belly line, with two {N.SKID_DEPTH_M * 1000:.0f} mm skid rails ahead of the opening. The
+  first pass's round {first.design.fuselage_dia_m * 1000:.0f} mm pod left {(N.CAMERA_BALL_BELOW_M - N.FIRST_PASS['CAMERA_STROKE_M']) * 1000:.0f} mm of the ball exposed. The opening has no door;
+  one would keep dirt out on landing and is left for later.
 - **View:** all round below the aircraft. Ahead and level, the pod is in the way.
 - **Budget:** {sum(N.PAYLOAD_PARTS.values()):.2f} kg in all: camera {N.CAMERA_KG:.2f}, lift {N.CAMERA_LIFT_KG:.2f}, video and data radio
   {N.VIDEO_LINK_KG:.2f}, mount and cable {N.CAMERA_MOUNT_KG:.2f}. Only the camera's weight is published; the rest is assumed.
@@ -393,8 +484,16 @@ Static thrust is {c.launch['static_thrust_n']:.0f} N, {c.launch['thrust_to_weigh
 design.** A running throw of 7 m/s for a {a.mass_kg:.1f} kg aircraft is my assumption, the thrust
 comes from simple propeller theory, and the answer swings from fine to a crash within 1 m/s of
 throw speed. The AeroVironment Puma 3 AE is hand-launched at 7.1 kg, so the weight is not
-outside what people do, but N-001 should also carry a bungee hook from the start, and a head
+outside what people do, but N-001 should carry a bungee hook from the start, and a head
 wind of a few m/s makes the throw easy.
+
+**Easier or harder than the first pass? A little harder.**
+
+{launch_compare(c, first)}
+
+The motor is sized so that a 7 m/s throw loses the same half metre in both passes, so the
+difference shows up as power: the heavier aircraft needs {c.motor_peak_w - first.motor_peak_w:.0f} W more. The thrower also
+has {a.mass_kg - first.mass_kg:.2f} kg more to accelerate, which the model does not count.
 
 ## Landing
 
@@ -429,7 +528,7 @@ cells all reduce these figures.
 
 {drag_rows(c, study)}
 
-N-001 has {a.drag_n / study.drag_n - 1:+.0%} drag at the same speed because it is heavier and its wing is larger. The
+N-001 has {a.drag_n / study.drag_n - 1:+.0%} drag at the same speed because it is heavier, its wing is larger and its pod is deeper\n(the first pass had {first.aircraft.drag_n:.2f} N). The
 split is the same as NJ-1's: the wing's own drag and the drag that comes with making lift are
 three quarters of the total. Best glide ratio is {g['best_ratio']:.0f} at {g['best_speed_ms']:.0f} m/s.
 
@@ -447,19 +546,22 @@ Motor and speed-controller whine are not included and may be the loudest thing o
 this size. In cruise N-001 is the same as the study's aircraft to within 1 dB. At full power it is
 about 20 dB louder, but that is the launch, at the operator's own position.
 
-## What would buy the hours back
+## What could still buy hours
 
 {sensitivity_table()}
 
-- **Cells on the ailerons and further forward** is the cheapest gain if curved, flexing cells
-  survive there. It needs a test panel.
-- **A better-matched motor and propeller** is the largest single gain. The repository has used
-  60 % from battery to thrust since NJ-1; a large slow propeller on a good motor can plausibly
-  reach 70 %, and it should be measured on a bench before it is counted.
+- **Launching from a bungee or rail only** lets the motor be sized for the climb. It is the
+  one change here that makes the aircraft lighter and the launch more certain at once, at the
+  price of carrying a bungee.
+- **Better blades and controller** is the most a direct drive can plausibly give. A geared
+  drive could do better but adds weight and gear whine, and is not modelled.
 - **The growth allowance** is not a saving to plan on. It is there because first weight estimates
-  usually come in light.
-- **A 24-cell battery** gets back to the study's {study.mass_kg:.1f} kg and {study.span_m:.1f} m span, at the cost of about an
-  hour of flight in every season.
+  usually come in light, as the motor just showed.
+- **A 24-cell battery** makes a smaller, lighter aircraft that flies about an hour less in
+  every season.
+- **The remaining lever on solar is the wing itself:** only about half of it can take whole
+  cell strips. Flexible thin-film cells could cover more of the curve at a lower efficiency;
+  not studied here.
 
 ## Room for an ion-thrust experiment
 
@@ -471,7 +573,8 @@ earlier studies found ion thrust no quieter than gliding.
 ## Assumptions to check, most important first
 
 1. **Hand launch:** 7 m/s throw, {c.launch['static_thrust_n']:.0f} N static thrust from a {c.motor_peak_w:.0f} W motor.
-2. **Battery to thrust efficiency of {PROP_EFFICIENCY:.0%}** in cruise.
+2. **Motor and propeller:** motor weight and losses scaled from one real motor to a size not
+   yet chosen; blade lift to drag of {N.BLADE_LIFT_TO_DRAG:g}; controller {N.ESC_EFFICIENCY:.0%}. Together {dr['total']:.0%} battery to thrust.
 3. **Solar: {P.SOLAR_EFFICIENCY:.0%} of sunlight to the battery bus**, {P.SOLAR_KG_PER_M2:g} kg per m2 for encapsulated cells, and
    cells that survive on a wing skin that flexes.
 4. **Structure weights** per square metre of wing, tail and pod.

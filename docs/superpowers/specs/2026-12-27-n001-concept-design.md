@@ -55,6 +55,21 @@ Layout alternatives (propeller behind the pod, twin booms) are in the report.
 - Belly landing on skids; ailerons raised as air brakes.
 - A 3 % growth allowance.
 
+## Second pass (same day, at Joshua's request)
+
+Three changes, each switchable so the first pass can still be reproduced
+(`n001.first_pass()`):
+
+- **Deeper pod.** An oval 150 x 180 mm pod so that the camera retracts fully.
+  Drag and weight treat it as a round body of the same girth.
+- **Motor and propeller as real parts.** Propeller, motor and controller
+  efficiencies worked out at the cruise point, with the motor scaled from one
+  published motor and sized by launch torque. Alternatives considered: keep the
+  assumed 60 % (hides the torque problem), or assume 70 % (not supported by the
+  sums). Result: about 62 %, and a motor twice as heavy.
+- **More cells.** Hinge moved to 78 % of chord, shorter ailerons, cells from
+  7 % of chord. A strip on the aileron itself is allowed where it fits; none does.
+
 ## Left to the builder
 
 Structure, spar and joiner design; the camera lift mechanism; tracker and

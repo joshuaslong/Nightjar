@@ -21,7 +21,7 @@ from .drag import GLIDE_SPEED_FACTOR, drag, glide_curve, section_cl_max
 from .geometry import NOSE_FRAC, section_points, tail_panel_dims
 from .prop import FIGURE_OF_MERIT, noise_dba, rpm_for_thrust, tip_mach
 from .quiet_modes import airframe_db_lilley
-from .sizing import BATTERY_USABLE, G, PROP_EFFICIENCY, RHO
+from .sizing import BATTERY_USABLE, G, RHO
 
 # --- Requirements carried over from the sizing study -------------------------------
 STALL_MS = 10.0                # clean stall; the hand-launch limit used for NJ-1 and the study
@@ -36,7 +36,7 @@ CAMERA_PEAK_W = 75.0
 CAMERA_WIDTH_M = 0.102         # published width x height, 102 x 152 mm
 CAMERA_HEIGHT_M = 0.152
 CAMERA_LIFT_KG = 0.12          # servo lift that lowers the ball for flight; assumed
-CAMERA_STROKE_M = 0.025        # what a round 140 mm pod leaves above a 152 mm camera
+CAMERA_STROKE_M = 0.060        # enough to take the whole ball inside the deeper pod
 CAMERA_BALL_BELOW_M = 0.056    # ball below the belly when lowered: just over half its height
 VIDEO_LINK_KG = 0.10           # digital video and data radio with antenna; assumed
 VIDEO_LINK_W = 6.0             # assumed
@@ -65,12 +65,13 @@ CELL_NOMINAL_V, CELL_EMPTY_V, CELL_FULL_V = 3.6, 3.0, 4.2
 CELL_SPAN_M = 0.125            # Maxeon Gen III back-contact cell, 125 mm square, cut in strips
 CELL_STRIP_M = 0.125 / 3       # each cell cut in three along the span: 125 x 41.7 mm
 CELL_GAP_M = 0.0015
-CELL_FRONT_FRAC = 0.10         # no cells ahead of this: the skin curves too tightly; assumed
+CELL_FRONT_FRAC = 0.07         # no cells ahead of this: the skin curves too tightly; assumed
 CELL_BACK_FRAC = 0.90          # no cells behind this where there is no control surface; assumed
-HINGE_FRAC = 0.75              # aileron hinge line
-HINGE_MARGIN_FRAC = 0.03
+HINGE_FRAC = 0.78              # aileron hinge line
+HINGE_MARGIN_FRAC = 0.02
+AILERON_CELL_BACK_FRAC = 0.95  # a strip on the aileron itself must end ahead of this
 CENTRE_SPAN_FRAC = 0.40        # centre panel as a share of the span (three-piece wing)
-AILERON_SPAN_FRAC = 0.55       # outer share of each tip panel that carries an aileron
+AILERON_SPAN_FRAC = 0.45       # outer share of each tip panel that carries an aileron
 ROOT_KEEPOUT_M = 0.075         # wing bolts and hatch over the fuselage
 JOINT_KEEPOUT_M = 0.030        # each side of a panel joint
 TIP_KEEPOUT_M = 0.060
@@ -87,8 +88,8 @@ TAIL_KG_PER_M2 = 1.00
 POD_KG_PER_M2 = 0.75           # pod shell per square metre of skin, with bulkheads and hatches
 BOOM_KG_PER_M = 0.11           # carbon tube
 SKID_KG = 0.05
-SKID_DEPTH_M = 0.040           # two rails ahead of the camera, deeper than the raised ball
-SKID_CDA_M2 = 3.0e-4           # both rails, thin and aligned with the flow; assumed
+SKID_DEPTH_M = 0.015           # two rails ahead of the camera well
+SKID_CDA_M2 = 1.5e-4           # both rails, thin and aligned with the flow; assumed
 SERVO_KG, SERVOS = 0.022, 4    # two ailerons, two tail surfaces
 LINKAGE_KG = 0.04
 HARNESS_KG = 0.12              # power and signal wiring through wing and boom
@@ -96,8 +97,23 @@ MARGIN_FRACTION = 0.03         # unallocated growth allowance on everything else
 
 # --- Propulsion -----------------------------------------------------------------------
 PROP_DIA_PER_SPAN = P.PROP_DIA_PER_SPAN
-MOTOR_KG_PER_KW_PEAK = 0.30    # low-speed outrunner at its short-burst rating; assumed
 MOTOR_MIN_KG = 0.12
+# Reference motor, published: T-Motor MN5008 KV170, 128 g, 0.27 ohm, 0.4 A idle at 22 V, 15 A for
+# 180 s. Other sizes are scaled from it: peak torque and loss torque with mass, and the motor
+# constant (torque per root-watt of copper loss) with mass^0.83, as for a geometrically similar
+# motor. The scaling is an assumption; the reference point is the maker's data.
+MOTOR_REF_NAME = "T-Motor MN5008 KV170"
+MOTOR_REF_KG = 0.128
+MOTOR_REF_KT = 60.0 / (2.0 * math.pi * 170.0)                  # N m per A
+MOTOR_REF_KM = MOTOR_REF_KT / math.sqrt(0.27)                  # N m per root-watt
+MOTOR_REF_PEAK_NM = 15.0 * MOTOR_REF_KT
+MOTOR_REF_LOSS_NM = 0.4 * 22.0 / (170.0 * 22.0 * 2.0 * math.pi / 60.0)   # idle power over idle speed
+MOTOR_KM_EXPONENT = 0.83
+BLADE_LIFT_TO_DRAG = 20.0      # folding blade section at a Reynolds number near 90 000; assumed
+PROP_TIP_FACTOR = 0.97         # tip, hub and swirl losses not in the element estimate; assumed
+ESC_EFFICIENCY = 0.93          # speed controller at part throttle; assumed
+FIXED_CRUISE_EFFICIENCY = None # set to 0.60 to reproduce the first pass (battery to thrust)
+MOTOR_KG_PER_KW_PEAK = 0.30    # first-pass motor weight rule, used only with the line above
 ESC_KG = 0.04
 PROP_KG = 0.09                 # two folding blades, hub and spinner
 DRIVE_EFFICIENCY = 0.85        # battery to shaft at full power: controller and motor; assumed
@@ -108,9 +124,11 @@ LAUNCH_MAX_DROP_M = 0.5        # the aircraft may settle this far below the rele
 LAUNCH_CL = 1.05               # lift coefficient held until flying speed (clean stall is 1.2)
 LAUNCH_CD0, LAUNCH_OSWALD = 0.020, 0.70   # rough polar for the launch, camera raised; assumed
 CLIMB_MS = P.CLIMB_MS
+CLIMB_EFFICIENCY = 0.60        # battery to thrust in the climb, the repository's usual figure
 
 # --- Fuselage proportions ---------------------------------------------------------------
-FUSELAGE_DIA_M = 0.14          # 102 mm camera plus lift rails and wall
+POD_WIDTH_M = 0.15             # 102 mm camera plus lift rails and wall
+POD_DEPTH_M = 0.18             # deep enough for the 152 mm camera to retract completely
 FUSELAGE_LEN_PER_SPAN = 0.56   # NJ-1 uses 0.52; the longer nose puts the camera between the
                                # folded blade tips and the wing
 BOOM_JOINT_FRAC = 0.62         # where the fuselage comes apart for transport, share of length
@@ -175,7 +193,8 @@ def battery() -> dict:
 def make_design(area_m2: float, **over) -> Design:
     span = math.sqrt(area_m2 * ASPECT_RATIO)
     base = dict(span_m=span, aspect_ratio=ASPECT_RATIO, taper=TAPER,
-                fuselage_len_m=FUSELAGE_LEN_PER_SPAN * span, fuselage_dia_m=FUSELAGE_DIA_M,
+                fuselage_len_m=FUSELAGE_LEN_PER_SPAN * span,
+                fuselage_dia_m=0.5 * (POD_WIDTH_M + POD_DEPTH_M),   # round body of the same girth
                 tail_arm_m=TAIL_ARM_PER_SPAN * span, prop_dia_m=PROP_DIA_PER_SPAN * span,
                 payload_mass_kg=sum(PAYLOAD_PARTS.values()),
                 payload_power_w=CAMERA_W + VIDEO_LINK_W,
@@ -222,11 +241,19 @@ def cell_layout(d: Design) -> tuple:
             rows = int(((back - CELL_FRONT_FRAC) * c + CELL_GAP_M) / pitch_x)
             for r in range(rows):
                 right.append((panel, CELL_FRONT_FRAC + r * pitch_x / c, y_in, c))
+            on_aileron = HINGE_FRAC + HINGE_MARGIN_FRAC
+            if y_in >= ail and (AILERON_CELL_BACK_FRAC - on_aileron) * c >= CELL_STRIP_M:
+                right.append((panel, on_aileron, y_in, c))     # one strip on the aileron itself
     cells = []
     for panel, xf, y, c in right:
         cells.append(SolarCell("centre" if panel == "centre" else "right tip", xf, y, c))
         cells.append(SolarCell("centre" if panel == "centre" else "left tip", xf,
                                -(y + CELL_SPAN_M), c))
+    # Drop strips that no string can use, outermost and rearmost first.
+    for panel, wiring in strings(cells).items():
+        for _ in range(wiring["unused"]):
+            cells.remove(max((c for c in cells if c.panel == panel),
+                             key=lambda c: (abs(c.y_m + CELL_SPAN_M / 2), c.x_frac)))
     return tuple(cells)
 
 
@@ -237,8 +264,10 @@ def strings(cells) -> dict:
     out = {}
     for panel in ("centre", "right tip", "left tip"):
         n = sum(1 for c in cells if c.panel == panel)
-        n_strings = max(1, math.ceil(n / limit))
-        per = n // n_strings
+        # fewest strips left over, then fewest strings
+        n_strings = min(range(1, max(1, math.ceil(n / limit)) + 1),
+                        key=lambda k: (n - min(limit, n // k) * k, k))
+        per = min(limit, n // n_strings)
         out[panel] = {"cells": n, "strings": n_strings, "cells_per_string": per,
                       "unused": n - per * n_strings, "vmp": per * STRING_VMP_V,
                       "voc": per * STRING_VOC_V,
@@ -293,7 +322,7 @@ def launch(d: Design, mass_kg: float, motor_w: float, v0: float = LAUNCH_SPEED_M
 def motor_for_launch(d: Design, mass_kg: float, cruise_drag_n: float, v_cruise: float) -> float:
     """Smallest motor (electrical W, in 10 W steps) that both climbs at CLIMB_MS and keeps
     the hand launch within LAUNCH_MAX_DROP_M of the release height."""
-    climb_w = (CLIMB_MS * mass_kg * G + cruise_drag_n * v_cruise) / PROP_EFFICIENCY
+    climb_w = (CLIMB_MS * mass_kg * G + cruise_drag_n * v_cruise) / CLIMB_EFFICIENCY
     w = math.ceil(climb_w / 10.0) * 10.0
     while w < 3000.0:
         r = launch(d, mass_kg, w)
@@ -301,6 +330,50 @@ def motor_for_launch(d: Design, mass_kg: float, cruise_drag_n: float, v_cruise: 
             return w
         w += 10.0
     raise ValueError("no motor up to 3 kW makes the hand launch")
+
+
+# --- Motor and propeller as parts ---------------------------------------------------------
+def launch_torque_nm(d: Design, motor_w: float) -> float:
+    """Shaft torque at full power standing still, the hardest point for the motor."""
+    shaft = motor_w * DRIVE_EFFICIENCY
+    rpm = rpm_for_thrust(d.prop_dia_m, thrust_from_shaft_w(d.prop_dia_m, shaft, 0.0), 0.0)
+    return shaft / (rpm * 2.0 * math.pi / 60.0)
+
+
+def motor_kg(d: Design, motor_w: float) -> float:
+    """A direct-drive motor is sized by torque, not power: a large slow propeller asks
+    for a lot of it at launch."""
+    if FIXED_CRUISE_EFFICIENCY is not None:
+        return max(MOTOR_MIN_KG, MOTOR_KG_PER_KW_PEAK * motor_w / 1000.0)
+    return max(MOTOR_MIN_KG, MOTOR_REF_KG * launch_torque_nm(d, motor_w) / MOTOR_REF_PEAK_NM)
+
+
+def drive(dia_m: float, thrust_n: float, v_ms: float, motor_mass_kg: float) -> dict:
+    """Battery to thrust at one flight point, as propeller x motor x speed controller."""
+    rpm = rpm_for_thrust(dia_m, thrust_n, v_ms)
+    omega = rpm * 2.0 * math.pi / 60.0
+    area = math.pi * dia_m**2 / 4.0
+    vi = 0.5 * (-v_ms + math.sqrt(v_ms**2 + 2.0 * thrust_n / (RHO * area)))
+    ideal = v_ms / (v_ms + vi)
+    phi = math.atan2(v_ms + vi, 0.75 * omega * dia_m / 2.0)        # flow angle at 75 % radius
+    element = math.tan(phi) / math.tan(phi + math.atan(1.0 / BLADE_LIFT_TO_DRAG))
+    prop_eff = ideal * element * PROP_TIP_FACTOR
+    shaft = thrust_n * v_ms / prop_eff
+    torque = shaft / omega
+    scale = motor_mass_kg / MOTOR_REF_KG
+    loss_torque = MOTOR_REF_LOSS_NM * scale
+    copper = ((torque + loss_torque) / (MOTOR_REF_KM * scale**MOTOR_KM_EXPONENT)) ** 2
+    motor_in = shaft + copper + loss_torque * omega
+    total = prop_eff * (shaft / motor_in) * ESC_EFFICIENCY
+    return {"rpm": rpm, "torque_nm": torque, "shaft_w": shaft, "prop": prop_eff,
+            "motor": shaft / motor_in, "esc": ESC_EFFICIENCY, "total": total,
+            "electrical_w": thrust_n * v_ms / total}
+
+
+def cruise_efficiency(d: Design, drag_n: float, v_ms: float, motor_w: float) -> float:
+    if FIXED_CRUISE_EFFICIENCY is not None:
+        return FIXED_CRUISE_EFFICIENCY
+    return drive(d.prop_dia_m, drag_n, v_ms, motor_kg(d, motor_w))["total"]
 
 
 # --- Mass ---------------------------------------------------------------------------------------
@@ -328,7 +401,7 @@ def mass_parts(d: Design, cells, motor_w: float) -> dict:
                       "wiring harness": HARNESS_KG},
         "Solar array": {"cells, encapsulated": P.SOLAR_KG_PER_M2 * cell_area,
                         "three trackers": 3 * MPPT_KG_EACH},
-        "Propulsion": {"motor": max(MOTOR_MIN_KG, MOTOR_KG_PER_KW_PEAK * motor_w / 1000.0),
+        "Propulsion": {"motor": motor_kg(d, motor_w),
                        "speed controller": ESC_KG, "folding propeller and spinner": PROP_KG},
         "Avionics": dict(AVIONICS_PARTS),
     }
@@ -392,7 +465,10 @@ def balance(d: Design, groups: dict) -> dict:
     front, back = battery_x - pack_len / 2, battery_x + pack_len / 2
     cam_front = st["camera"] - CAMERA_WIDTH_M / 2 - 0.01
     cam_back = st["camera"] + CAMERA_WIDTH_M / 2 + 0.01
-    fits = front >= st["nose_end"] + 0.12 and back <= st["pod_end"]
+    from .geometry import fuselage_radius
+    full = d.fuselage_dia_m / 2
+    girth_at_back = fuselage_radius(back, st["length"], full, d.pod_end_frac, d.boom_start_frac)
+    fits = front >= st["nose_end"] + 0.12 and girth_at_back >= 0.92 * full   # pod still near full size
     clear = back <= cam_front or front >= cam_back
     camera_clear = cam_back <= st["wing_le"]    # the lift needs the space above the camera
     items["battery"] = (kg["Battery"], battery_x)
@@ -441,7 +517,7 @@ def concept(tol_kg: float = 1e-4, **design_over) -> Concept:
     d = replace(d, motor_max_w=motor_w)
     bat = battery()
     cell_area = len(cells) * CELL_SPAN_M * CELL_STRIP_M
-    propulsion = drag_n * v / PROP_EFFICIENCY
+    propulsion = drag_n * v / cruise_efficiency(d, drag_n, v, motor_w)
     glide = level_drag_n(d, mass, v, prop_folded=True)
     spec = P.Spec("N-001", d.payload_mass_kg, d.payload_power_w, CAMERA_WIDTH_M,
                   sum(AVIONICS_PARTS.values()), AVIONICS_W, STALL_MS, aspect_ratio=ASPECT_RATIO,
@@ -537,7 +613,7 @@ def transport(c: Concept) -> list:
             ("Wing tip panel (two)", half - joint, chord_at(d, joint),
              wing_kg * (1 - centre_share) / 2),
             ("Fuselage pod with camera and battery", BOOM_JOINT_FRAC * st["length"],
-             d.fuselage_dia_m, pod_kg),
+             POD_DEPTH_M, pod_kg),
             ("Tail cone and boom", (1 - BOOM_JOINT_FRAC) * st["length"] + 0.06, 0.07,
              s["tail boom"]),
             ("Tail panel (two)", tail["length_mm"] / 1000, tail["root_mm"] / 1000, s["tail"] / 2)]
@@ -576,3 +652,20 @@ def variant(**constants) -> Concept:
         return concept()
     finally:
         globals().update(old)
+
+
+# The first pass of this design (pull request 7 as first opened), kept so that the second
+# pass can be set beside it: round 140 mm pod, 60 % drive efficiency assumed with the motor
+# weighed by power, and cells held further from the nose of the wing and the aileron hinge.
+FIRST_PASS = dict(POD_WIDTH_M=0.14, POD_DEPTH_M=0.14, CAMERA_STROKE_M=0.025, SKID_DEPTH_M=0.040,
+                  SKID_CDA_M2=3.0e-4, FIXED_CRUISE_EFFICIENCY=0.60, CELL_FRONT_FRAC=0.10,
+                  HINGE_FRAC=0.75, HINGE_MARGIN_FRAC=0.03, AILERON_SPAN_FRAC=0.55)
+
+
+def first_pass() -> Concept:
+    return variant(**FIRST_PASS)
+
+
+def cruise_drive(c: Concept) -> dict:
+    a = c.aircraft
+    return drive(c.design.prop_dia_m, a.drag_n, a.cruise_ms, c.masses["Propulsion"]["motor"])
