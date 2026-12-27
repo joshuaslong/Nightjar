@@ -76,3 +76,58 @@ def test_drawn_structure_sits_inside_the_wing_and_matches_the_sums(c, w):
         assert inside >= 0.995 * total, name
     assert shape("wing_joiners").Volume() * 1e-9 * S.CARBON_KG_PER_M3 == pytest.approx(w["joiners_kg"], rel=0.01)
     assert len(shape("wing_ribs").Solids()) == 1 + 2 * len(w["ribs"])
+
+
+def test_ailerons_are_cut_from_the_tip_panels_behind_the_hinge(c):
+    d = c.design
+    asm = n001_cad.build(c)
+    lay = n001_cad.layout(d)
+    whole = n001_cad._wing_strip(d, lay, N.joint_y_m(d) * 1000, d.span_m * 500).Volume()
+    tip = asm.objects["wing_tip_right"].obj.val().Volume()
+    ailerons = asm.objects["ailerons"].obj.val()
+    assert len(ailerons.Solids()) == 2
+    assert 0 < ailerons.Volume() / 2 < whole - tip          # the gap around it is left open
+    assert whole - tip < 1.15 * ailerons.Volume() / 2
+    bb = ailerons.BoundingBox()
+    assert bb.ymax < d.span_m * 500 - S.AILERON_TIP_GAP_M * 1000 + 1
+    assert bb.ymax - bb.ymin > 2 * N.aileron_start_y_m(d) * 1000
+
+
+def test_body_parts_sit_inside_the_body_and_clear_of_what_it_carries(c):
+    d = c.design
+    asm = n001_cad.build(c)
+    shape = lambda n: asm.objects[n].obj.val()
+    lay = n001_cad.layout(d)
+    oval = n001_cad.cq.Matrix([[1, 0, 0, 0], [0, N.POD_WIDTH_M * 500 / lay["radius"], 0, 0],
+                               [0, 0, N.POD_DEPTH_M * 500 / lay["radius"], 0]])
+    hull = n001_cad._fuselage(d, lay).transformGeometry(oval)
+    for name in ("body_frames", "camera_bay", "battery_tray", "boom_tube"):
+        for s in shape(name).Solids():
+            assert s.intersect(hull).Volume() >= 0.99 * s.Volume(), name
+    for name in ("battery", "avionics", "camera", "wing_centre"):
+        for s in shape("body_frames").Solids():
+            assert s.intersect(shape(name)).Volume() < 1.0, name
+    assert shape("battery_tray").intersect(shape("body_frames")).Volume() < 1.0
+    assert shape("battery_tray").BoundingBox().zmax <= shape("battery").BoundingBox().zmin + 1e-6
+
+
+def test_frames_stand_where_the_loads_come_in(c):
+    b = S.body_structure(c)
+    names = [n for _, n, _ in b["frames"]]
+    xs = [x for x, _, _ in b["frames"]]
+    assert xs == sorted(xs)
+    for word in ("motor", "camera bay, front", "camera bay, rear", "bungee hook", "rear wing bolts", "boom socket"):
+        assert any(word in n for n in names), word
+    hook = c.balance["cg_x_m"] - N.HOOK_AHEAD_OF_CG_M
+    x = next(x for x, n, _ in b["frames"] if "hook" in n)
+    assert abs(x - hook) < 0.03
+
+
+def test_boom_tube_holds_the_tail_load_and_weighs_about_what_was_assumed(c):
+    b = S.body_structure(c)
+    tube = b["boom"]
+    assert tube["stress_pa"] <= S.CARBON_UD_STRESS_PA and tube["wall_m"] >= S.BOOM_MIN_WALL_M
+    assert tube["kg"] == pytest.approx(b["assumed_boom_kg"], rel=0.25)
+    assert sum(b["parts_kg"].values()) == pytest.approx(b["pod_kg"])
+    assert 0.5 * b["assumed_pod_kg"] < b["pod_kg"] < 1.5 * b["assumed_pod_kg"]
+    assert c.masses["Structure"]["fuselage pod"] == pytest.approx(b["assumed_pod_kg"])

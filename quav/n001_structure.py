@@ -1,11 +1,12 @@
-"""N-001 wing structure, first pass: what is inside the wing and what it weighs.
+"""N-001 structure, first pass: what is inside the wing and the body, and what it weighs.
 
 quav.n001 weighs the wing as an area times a figure I chose (WING_KG_PER_M2).
 This module lists the parts instead: moulded sandwich skins, a main spar made
 of two carbon caps and a shear web, a rear web that carries the aileron hinge,
 ribs, and the two joiners where the wing comes apart. The spar caps and the
 joiners are sized from one bending load case; everything else is a minimum
-gauge or an assumed area weight.
+gauge or an assumed area weight. The body gets the same treatment: a moulded
+shell, plywood frames, the camera bay, a battery tray and the carbon tail boom.
 
 Pure Python, lengths in metres unless a name ends in _mm. quav.n001_cad draws
 these parts. The weight found here is set beside the assumed figure and is NOT
@@ -17,8 +18,8 @@ a structures engineer, and it must be before anything is made from it.
 import math
 
 from . import n001 as N
-from .geometry import section_points
-from .sizing import G
+from .geometry import fuselage_radius, section_points, tail_panel_dims
+from .sizing import G, RHO
 
 # --- Load case (assumed) ---------------------------------------------------------------
 LIMIT_G = 5.0                  # pull-up or gust the wing must take without damage
@@ -45,6 +46,26 @@ CAP_MIN_THICKNESS_M = 0.0006   # one pultruded strip
 JOINER_HALF_LENGTH_M = 0.12    # joiner length each side of a panel joint
 JOINER_MIN_WIDTH_M = 0.004
 RIB_SCALE = 0.96               # ribs are drawn this much smaller than the outer shape, inside the skin
+AILERON_TIP_GAP_M = 0.020      # the aileron stops this far short of the wing tip
+AILERON_GAP_M = 0.001          # clearance drawn around each aileron
+REAR_WEB_FRAC = N.HINGE_FRAC - 0.012   # rear web just ahead of the hinge line
+
+# --- Body (assumed gauges and area weights) ------------------------------------------------
+POD_SHELL_KG_PER_M2 = 0.48     # moulded glass and carbon shell with paint, per m2 of skin
+FRAME_KG_PER_M2 = 1.5          # 3 mm aircraft plywood, lightened
+FRAME_THICKNESS_M = 0.003
+FRAME_SCALE = 0.95             # frames are drawn this much smaller than the outer shape
+FRAME_HOLE = 0.55              # opening in each frame for wiring, as a share of its size
+WELL_KG_PER_M2 = 0.50          # camera well wall and lift deck, glass laminate
+WELL_WALL_M = 0.002
+TRAY_KG_PER_M2 = 0.90          # battery tray, 2 mm sandwich plate with strap slots
+TRAY_THICKNESS_M = 0.002
+TRAY_MARGIN_M = 0.005
+BOOM_OD_M = 0.022              # carbon tube; fits inside the drawn tail boom at its thin end
+BOOM_MIN_WALL_M = 0.001
+BOOM_SOCKET_M = 0.10           # the tube runs this far forward into the tail cone, as quav.n001 assumes
+DIVE_MS = 25.0                 # fastest speed the tail load is taken at; assumed, nearly twice cruise
+TAIL_CL_MAX = 1.0              # most the tail can lift per unit area; assumed
 
 
 def surfaces(code: str, frac: float) -> tuple[float, float]:
@@ -180,7 +201,7 @@ def wing_structure(c: N.Concept) -> dict:
     cap_m3 = 2 * 2 * CAP_WIDTH_M * sum(0.5 * (t0 + t1) * (y1 - y0) for (y0, t0), (y1, t1) in zip(caps, caps[1:]))
     web_m2 = 2 * sum(0.5 * (spar_depth_m(d, y0) + spar_depth_m(d, y1)) * (y1 - y0)
                      for (y0, _), (y1, _) in zip(caps, caps[1:]))
-    up, lo = surfaces(d.wing_section, N.HINGE_FRAC)
+    up, lo = surfaces(d.wing_section, REAR_WEB_FRAC)
     rear_m2 = 2 * (up - lo) * 0.5 * (N.chord_at(d, joint) + N.chord_at(d, half)) * (half - joint)
     rib_m2 = section_area_coeff(d.wing_section) * RIB_SCALE**2 * (
         N.chord_at(d, 0.0)**2 + 2 * sum(N.chord_at(d, y)**2 for y, _, _ in ribs))
@@ -204,3 +225,72 @@ def wing_structure(c: N.Concept) -> dict:
             "tip_deflection_1g_m": tip_deflection_m(c, caps),
             "tip_deflection_limit_m": tip_deflection_m(c, caps, LIMIT_G),
             "aileron_start_m": ail, "spar_frac": SPAR_FRAC}
+
+
+# --- Body ------------------------------------------------------------------------------------
+def frame_axes_m(d, x_m: float) -> tuple[float, float]:
+    """Half width and half depth of the body's outer shape at a station."""
+    full = d.fuselage_dia_m / 2
+    rho = fuselage_radius(x_m, d.fuselage_len_m, full, d.pod_end_frac, d.boom_start_frac)
+    return rho * N.POD_WIDTH_M / 2 / full, rho * N.POD_DEPTH_M / 2 / full
+
+
+def frame_stations(c: N.Concept) -> list:
+    """Frames along the body: (front face m from the nose, what it is for, hole radius m or None
+    for the usual opening)."""
+    st, t = c.balance["stations"], FRAME_THICKNESS_M
+    well = N.CAMERA_WIDTH_M / 2 + 0.005 + WELL_WALL_M        # outside of the camera well
+    front, back = c.balance["battery_span_m"]
+    hook = c.balance["cg_x_m"] - N.HOOK_AHEAD_OF_CG_M
+    joint = N.BOOM_JOINT_FRAC * st["length"]
+    out = [(0.12, "motor mount", None),
+           (st["camera"] - well - 0.002 - t, "camera bay, front", None),
+           (st["camera"] + well + 0.002, "camera bay, rear", None),
+           (min(hook, front - TRAY_MARGIN_M - 0.002 - t), "front wing bolts and bungee hook", None),
+           (back + TRAY_MARGIN_M + 0.002, "rear wing bolts", None),
+           (joint - t, "transport joint, pod side", None),
+           (joint, "transport joint, tail side", None),
+           (st["boom_start"] - BOOM_SOCKET_M, "boom socket", BOOM_OD_M / 2)]
+    if "release_ms" not in c.launch:
+        out[3] = (out[3][0], "front wing bolts", None)
+    return out
+
+
+def boom(c: N.Concept) -> dict:
+    """Carbon tube from the tail cone to the tail, sized by the tail's load in bending."""
+    d, st = c.design, c.balance["stations"]
+    load = 0.5 * RHO * DIVE_MS**2 * tail_panel_dims(d)["area_m2"] * TAIL_CL_MAX * SAFETY_FACTOR
+    moment = load * (st["tail_qc"] - st["boom_start"])
+    r = BOOM_OD_M / 2
+    wall = max(BOOM_MIN_WALL_M, moment / (math.pi * r**2 * CARBON_UD_STRESS_PA))
+    length = st["length"] - st["boom_start"] + BOOM_SOCKET_M
+    return {"od_m": BOOM_OD_M, "wall_m": wall, "length_m": length, "start_m": st["boom_start"] - BOOM_SOCKET_M,
+            "tail_load_n": load, "moment_nm": moment, "stress_pa": moment / (math.pi * r**2 * wall),
+            "kg": CARBON_KG_PER_M3 * math.pi * (BOOM_OD_M - wall) * wall * length}
+
+
+def body_structure(c: N.Concept) -> dict:
+    """Layout, sizes and weights of the body's parts."""
+    d = c.design
+    frames = frame_stations(c)
+    area = 0.0
+    for x, _, hole in frames:
+        a, b = frame_axes_m(d, x)
+        whole = math.pi * a * b * FRAME_SCALE**2
+        area += whole - (math.pi * hole**2 if hole else whole * FRAME_HOLE**2)
+    well_r = N.CAMERA_WIDTH_M / 2 + 0.005
+    well_h = N.CAMERA_HEIGHT_M - N.CAMERA_BALL_BELOW_M + N.CAMERA_STROKE_M + 0.003
+    well_m2 = 2 * math.pi * well_r * well_h + math.pi * (well_r + WELL_WALL_M)**2
+    pack = N.battery_pack_dims()
+    tray_m2 = (pack["length_m"] + 2 * TRAY_MARGIN_M) * (pack["width_m"] + 2 * TRAY_MARGIN_M)
+    tube = boom(c)
+    parts = {"shell, moulded": POD_SHELL_KG_PER_M2 * N.pod_wetted_m2(d),
+             f"{len(frames)} plywood frames": FRAME_KG_PER_M2 * area,
+             "camera well and lift deck": WELL_KG_PER_M2 * well_m2,
+             "battery tray": TRAY_KG_PER_M2 * tray_m2}
+    parts["fittings, glue and hatches"] = FITTINGS_FRACTION * sum(parts.values())
+    s = c.masses["Structure"]
+    return {"frames": frames, "boom": tube, "parts_kg": parts, "pod_kg": sum(parts.values()),
+            "assumed_pod_kg": s["fuselage pod"], "assumed_boom_kg": s["tail boom"],
+            "well_radius_m": well_r, "well_height_m": well_h,
+            "tray_m": (pack["length_m"] + 2 * TRAY_MARGIN_M, pack["width_m"] + 2 * TRAY_MARGIN_M)}

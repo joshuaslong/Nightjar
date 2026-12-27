@@ -29,11 +29,14 @@ UNIT_MM = 0.1             # vertices are stored as whole tenths of a millimetre
 
 # What the person can switch on and off: (id, label, note, CAD parts, shown at first)
 GROUPS = [
-    ("wing", "Wing", "three panels, tips raised {dihedral:g} degrees", ("wing_centre", "wing_tip_right", "wing_tip_left"), True),
+    ("wing", "Wing", "three panels and two ailerons, tips raised {dihedral:g} degrees",
+     ("wing_centre", "wing_tip_right", "wing_tip_left", "ailerons"), True),
     ("spar", "Wing spar and joiners", "inside the wing: carbon caps, webs and the two joiners", ("wing_spar", "wing_joiners"), True),
     ("ribs", "Wing ribs", "inside the wing: {ribs} ribs", ("wing_ribs",), True),
     ("solar", "Solar cells", "{cells} cut strips on the upper surface", ("solar_cells",), True),
     ("body", "Body", "pod, tail boom and landing skids", ("fuselage", "skid"), True),
+    ("frames", "Body frames and bays", "inside the body: {frames} frames, camera well, battery tray, boom tube",
+     ("body_frames", "camera_bay", "battery_tray", "boom_tube"), True),
     ("camera", "Camera", "{camera}, shown lowered", ("camera",), True),
     ("tail", "Tail", "V-tail, two panels", ("tail",), True),
     ("prop", "Propeller, folded", "blades lying back along the nose", ("prop_folded",), True),
@@ -42,7 +45,7 @@ GROUPS = [
     ("battery", "Battery", "{battery_cells} cells inside the pod", ("battery",), True),
     ("avionics", "Avionics", "autopilot and radios, inside the nose", ("avionics",), True),
 ]
-SEE_THROUGH = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left")   # by the page's "see inside" switch
+SEE_THROUGH = ("fuselage", "wing_centre", "wing_tip_right", "wing_tip_left", "ailerons")   # by the page's "see inside" switch
 
 
 def mesh(shape) -> dict:
@@ -108,8 +111,18 @@ def facts(c: N.Concept) -> list:
             ("Wing weight from its parts", f"{w['wing_kg']:.2f} kg; the weight list still uses "
                                            f"the assumed {w['assumed_wing_kg']:.2f} kg"),
             ("Status", "first estimate from beam theory, not checked by a structures engineer")]
+    b = S.body_structure(c)
+    tube = b["boom"]
+    body = [("Frames", f"{len(b['frames'])} plywood frames, {S.FRAME_THICKNESS_M * 1000:.0f} mm thick"),
+            ("Tail boom", f"carbon tube, {tube['od_m'] * 1000:.0f} mm across, {tube['wall_m'] * 1000:.1f} mm wall, "
+                          f"{tube['length_m'] * 1000:.0f} mm long, {tube['kg'] * 1000:.0f} g"),
+            ("Boom sized for", f"a tail load of {tube['tail_load_n']:.0f} N at {S.DIVE_MS:g} m/s, safety factor included"),
+            ("Comes apart at", f"{N.BOOM_JOINT_FRAC * c.balance['stations']['length'] * 1000:.0f} mm from the nose"),
+            ("Body weight from its parts", f"{b['pod_kg']:.2f} kg; the weight list still uses "
+                                           f"the assumed {b['assumed_pod_kg']:.2f} kg"),
+            ("Status", "first estimate, not checked by a structures engineer")]
     return [("Size", sizes), ("Flight", flight), ("Power", power), ("Launch", launch), ("Payload", payload),
-            ("Wing structure", wing)]
+            ("Wing structure", wing), ("Body structure", body)]
 
 
 def dimensions(c: N.Concept, meshes: dict) -> list:
@@ -151,6 +164,11 @@ def labels(c: N.Concept, meshes: dict) -> list:
         out.append({"at": [sum(b["x"]) / 2, N.joint_y_m(c.design) * 1000, b["z"][0]], "text": "Wing joiner", "group": "spar"})
         s = _box(meshes, ("wing_spar",))
         out.append({"at": [s["x"][0], 0.5 * N.joint_y_m(c.design) * 1000, s["z"][0]], "text": "Main spar", "group": "spar"})
+    if "body_frames" in meshes:
+        joint_x = N.BOOM_JOINT_FRAC * st["length"] * 1000
+        out.append({"at": [joint_x, 0, S.frame_axes_m(c.design, joint_x / 1000)[1] * 1000], "text": "Transport joint",
+                    "group": "frames"})
+        out.append({"at": [st["boom_start"] * 1000 + 150, 0, 0], "text": "Boom tube", "group": "frames"})
     if "launch_hook" in meshes:
         b = _box(meshes, ("launch_hook",))
         out.append({"at": [sum(b["x"]) / 2, 0, b["z"][0]], "text": "Bungee hook", "group": "hook"})
@@ -165,7 +183,7 @@ def model(c: N.Concept, asm=None) -> dict:
     fill = dict(dihedral=N.TIP_DIHEDRAL_DEG, cells=len(c.cells), camera=N.CAMERA_NAME,
                 prop_mm=d.prop_dia_m * 1000, hook_mm=N.HOOK_AHEAD_OF_CG_M * 1000,
                 battery_cells=N.SERIES * N.PARALLEL,
-                ribs=1 + 2 * len(S.rib_stations(d)))
+                ribs=1 + 2 * len(S.rib_stations(d)), frames=len(S.frame_stations(c)))
     groups = [{"id": gid, "label": label, "note": note.format(**fill), "on": on,
                "parts": [p for p in parts if p in names]}
               for gid, label, note, parts, on in GROUPS if any(p in names for p in parts)]

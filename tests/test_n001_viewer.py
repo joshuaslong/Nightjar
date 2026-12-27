@@ -26,7 +26,7 @@ def test_every_cad_part_is_in_the_view_and_can_be_switched(c, m):
     assert set(m["parts"]) == set(n001_cad.part_names(asm))
     switched = [p for g in m["groups"] for p in g["parts"]]
     assert sorted(switched) == sorted(m["parts"])
-    for g in ("wing", "spar", "ribs", "solar", "body", "camera", "tail", "prop", "hook"):
+    for g in ("wing", "spar", "ribs", "solar", "body", "frames", "camera", "tail", "prop", "hook"):
         assert g in {x["id"] for x in m["groups"]}
 
 
