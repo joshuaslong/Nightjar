@@ -9,8 +9,8 @@ class Design:
     aspect_ratio: float = 14.0
     taper: float = 0.6
     # Fuselage and tail
-    fuselage_len_m: float = 1.2
-    fuselage_dia_m: float = 0.11
+    fuselage_len_m: float = 1.3
+    fuselage_dia_m: float = 0.13
     tail_arm_m: float = 0.85
     # Payload: an empty volume with a mass and power allowance only
     payload_mass_kg: float = 0.4
