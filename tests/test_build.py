@@ -3,7 +3,8 @@ import pytest
 import build
 
 FILES = ["airframe.step", "airframe_no_ion.step", "three_view.svg", "sizing.md",
-         "ead_report.md", "ead_pareto.png", "ead_thrust_vs_voltage.png"]
+         "ead_report.md", "ead_pareto.png", "ead_thrust_vs_voltage.png", "drag_report.md",
+         "drag_breakdown.png"]
 
 
 @pytest.fixture(scope="module")
