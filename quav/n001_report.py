@@ -205,8 +205,9 @@ def before_after_table(c: N.Concept, second: N.Concept) -> str:
               "Midsummer clear day", "Equinox clear day", "Midwinter clear day", "In the dark",
               "Propeller noise below at 120 m, cruise", "Propeller noise below at 120 m, full power",
               "Gliding noise below at 120 m"]
-    return _table(["", "Second pass, hand launch", "Third pass, bungee launch"],
-                  list(zip(labels, col(second), col(c))))
+    return _table(["", "Second pass, hand launch", f"Bungee launch, motor for {P.CLIMB_MS:g} m/s",
+                   f"Bungee launch, motor for {N.CLIMB_MS:g} m/s (this design)"],
+                  list(zip(labels, col(second), col(N.gentle_climb()), col(c))))
 
 
 def options_table(c: N.Concept) -> str:
@@ -281,7 +282,7 @@ def transport_table(c: N.Concept) -> str:
 
 SENSITIVITIES = [
     ("Third pass as designed", {}),
-    ("Motor sized to climb at 3 m/s instead of 2", dict(CLIMB_MS=3.0)),
+    ("Motor sized to climb at 2 m/s instead of 3", dict(CLIMB_MS=P.CLIMB_MS)),
     ("Best-case blades and controller (blade lift-to-drag 30, controller 96 %)",
      dict(BLADE_LIFT_TO_DRAG=30.0, ESC_EFFICIENCY=0.96)),
     ("No growth allowance", dict(MARGIN_FRACTION=0.0)),
@@ -340,6 +341,7 @@ def report(c: N.Concept | None = None, drawing: str = "n001_three_view.svg",
     sdays = N.days(second)
     kit, b = N.bungee_kit(), c.launch
     climbs = N.climb_out(c)
+    gentle = N.gentle_climb()
     go = climbs["missed landing, air brakes still out"]
     n2 = N.noise(second)["heights"][120.0]
     n3 = n["heights"][120.0]
@@ -376,6 +378,9 @@ its stall speed.** The launch kit weighs {kit['kg']:.1f} kg and needs a {kit['la
 Dropping the hand launch lets the motor be sized for the climb. Against the second pass:
 
 {before_after_table(c, second)}
+
+The motor was first sized for a {P.CLIMB_MS:g} m/s climb. That left no reserve in sinking air, so it is now
+sized for {N.CLIMB_MS:g} m/s, which costs {(c.masses['Propulsion']['motor'] - gentle.masses['Propulsion']['motor']) * 1000:.0f} g of motor and {(c.mass_kg - gentle.mass_kg) * 1000:.0f} g of aircraft.
 
 - **Weight:** {second.mass_kg - c.mass_kg:.2f} kg lighter. The motor is {(second.masses['Propulsion']['motor'] - c.masses['Propulsion']['motor']) * 1000:.0f} g lighter and the wing shrinks with it.
 - **Endurance:** {days['midsummer'].endurance_h - sdays['midsummer'].endurance_h:+.1f} h in midsummer and {days['midwinter'].endurance_h - sdays['midwinter'].endurance_h:+.1f} h in midwinter. A small gain: the motor was
@@ -620,15 +625,15 @@ The motor gives its rated torque at any speed, so thrust is about the same from 
 
 {climb_table(c)}
 
-- **After launch** it climbs at {climbs['cruise speed']['climb_ms']:.1f} m/s and reaches 120 m in about {climb_min_120:.0f} minute. The reference
+- **After launch** it climbs at {climbs['cruise speed']['climb_ms']:.1f} m/s and reaches 120 m in about {climb_min_120 * 60:.0f} seconds. The reference
   motor's full-power rating is for three minutes, so one climb to about {N.CLIMB_MS * 180:.0f} m is inside it; higher
   needs a pause or a gentler climb. The continuous rating of a motor this size is not yet known.
 - **A missed landing is safe on this model.** At the {land['approach_ms']:.0f} m/s approach speed it climbs at
   {climbs['missed landing, air brakes in']['climb_ms']:.1f} m/s clean, and still {go['climb_ms']:.1f} m/s if the air brakes stay out. The propeller takes about a
   second to unfold and spin up, so the decision height should allow for it.
-- **What was given up:** the hand-launch motor could climb at about twice this rate. In sinking
-  air stronger than {N.CLIMB_MS:g} m/s, or with ice or a fouled propeller, this motor cannot hold height.
-  Sizing for 3 m/s is in the table under "What could still buy hours".
+- **What was given up:** the hand-launch motor could climb at about 4 m/s. In sinking air
+  stronger than {N.CLIMB_MS:g} m/s, or with ice or a fouled propeller, this motor cannot hold height. A motor
+  sized for {P.CLIMB_MS:g} m/s, as first proposed, is in the table under "What could still buy hours".
 
 ### What the hand launch looked like (second pass, for the record)
 
@@ -686,14 +691,14 @@ A quiet rural night is about 25 dBA and a quiet suburb by day about 40 dBA. The 
 come from a general-aviation formula used far below its range: read them as plus or minus 10 dB.
 Motor and speed-controller whine are not included and may be the loudest thing on an aircraft
 this size. In cruise N-001 is the same as the study's aircraft to within 1 dB. At full power it is
-about {n3['climb_dba'] - n3['cruise_dba']:.0f} dB louder than in cruise, for the minute or so of the climb; with the hand-launch motor it was {n2['climb_dba'] - n2['cruise_dba']:.0f} dB.
+about {n3['climb_dba'] - n3['cruise_dba']:.0f} dB louder than in cruise, for the minute or less of the climb; with the hand-launch motor it was {n2['climb_dba'] - n2['cruise_dba']:.0f} dB.
 The bungee launch itself is silent apart from the rubber.
 
 ## What could still buy hours
 
 {sensitivity_table()}
 
-- **A stronger climb** costs little: a motor for 3 m/s is about {(N.variant(CLIMB_MS=3.0).masses['Propulsion']['motor'] - c.masses['Propulsion']['motor']) * 1000:.0f} g heavier and endurance barely moves.
+- **A gentler climb** saves little: a motor for {P.CLIMB_MS:g} m/s is {(c.masses['Propulsion']['motor'] - gentle.masses['Propulsion']['motor']) * 1000:.0f} g lighter and endurance barely moves.
 - **Better blades and controller** is the most a direct drive can plausibly give. A geared
   drive could do better but adds weight and gear whine, and is not modelled.
 - **The growth allowance** is not a saving to plan on. It is there because first weight estimates

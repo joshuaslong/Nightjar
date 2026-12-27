@@ -79,8 +79,9 @@ hand-launched aircraft (`LAUNCH_METHOD="hand"`).
   aircraft held by hand (drops to the ground, because a person cannot hold
   enough pull), a ground bungee with a 1.5 m cradle and foot release (chosen),
   and a 2.4 m rail (heavier kit, smaller speed margin, works on any ground).
-- **Motor.** Sized by the torque for a steady 2 m/s climb in place of the
-  launch torque. Checked for the climb after release and for a missed landing
+- **Motor.** Sized by the torque for a steady 3 m/s climb in place of the
+  launch torque (first 2 m/s, raised for reserve in sinking air;
+  `n001.gentle_climb()` reproduces the 2 m/s motor). Checked for the climb after release and for a missed landing
   with the air brakes in and out (`n001.climb_out`).
 - **Kit.** Rubber sized from an assumed latex stress; cradle, release, stake
   and line weights are estimates.
