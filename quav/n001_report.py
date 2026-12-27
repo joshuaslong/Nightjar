@@ -748,6 +748,7 @@ earlier studies found ion thrust no quieter than gliding.
 ## Rebuild
 
 `python -m quav.n001_report out/n001` writes this report, `n001_three_view.svg`, `n001_day.png` and `n001.step`.
+`python -m quav.n001_viewer out/n001_viewer` writes a 3D view of the same model for a web browser.
 """
 
 

@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N-001 3D model</title>
+<meta name="claude:search" content="A 3D view of the N-001 solar observation aircraft concept, an unarmed aircraft whose only payload is a camera. Rotate and zoom the model, switch the wing, solar cells, body, camera, tail, propeller, bungee hook, battery and avionics on and off, and see inside the body. A side panel lists the key dimensions, flight figures and the weight of each group of parts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout: the model fills the screen; a drawing-office panel of switches and figures sits
+     beside it on a computer and below it on a phone. */
+  --paper: #eef1f4;        /* drawing sheet */
+  --panel: #f9fafb;
+  --ink: #17212b;
+  --muted: #5b6875;
+  --rule: #d3d9e0;
+  --accent: #1d3f9a;       /* the solar-cell blue */
+  --mark: #c0432a;         /* dimension lines and the hook, as on the three-view */
+  --edge: #6f7c89;         /* model outlines */
+  --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", Helvetica, Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #10161d; --panel: #161e27; --ink: #e6ebf0; --muted: #94a1ae; --rule: #2a3541;
+    --accent: #7fa2ff; --mark: #f08a6c; --edge: #55616e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #10161d; --panel: #161e27; --ink: #e6ebf0; --muted: #94a1ae; --rule: #2a3541;
+  --accent: #7fa2ff; --mark: #f08a6c; --edge: #55616e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 400 15px/1.45 var(--body); overflow: hidden; }
+main { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+#stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--paper); }
+#view { display: block; width: 100%; height: 100%; touch-action: none; outline-offset: -3px; }
+#view:focus-visible { outline: 2px solid var(--accent); }
+#tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.tag { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 12px; line-height: 1.2;
+  padding: 2px 6px; border-radius: 3px; background: var(--panel); border: 1px solid var(--rule); color: var(--ink);
+  will-change: transform; }
+.tag.dim { color: var(--mark); border-color: transparent; background: color-mix(in srgb, var(--paper) 82%, transparent);
+  font-variant-numeric: tabular-nums; font-weight: 500; }
+#leaders { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#leaders line { stroke: var(--accent); stroke-width: 1; }
+#leaders circle { fill: var(--accent); stroke: var(--panel); stroke-width: 1; }
+#leaders .cg { stroke: var(--mark); }
+#leaders circle.cg { fill: var(--mark); stroke: var(--panel); }
+#title { position: absolute; left: 16px; top: 14px; right: 16px; pointer-events: none; }
+#title h1 { margin: 0; font: 600 34px/1 var(--display); letter-spacing: 0.01em; }
+#title p { margin: 4px 0 0; color: var(--muted); font-size: 13px; max-width: 34em; text-wrap: balance; }
+#views { position: absolute; left: 16px; bottom: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
+button { font: 500 13px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: 4px; padding: 8px 11px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+#hint { position: absolute; right: 16px; bottom: 18px; color: var(--muted); font-size: 12px; pointer-events: none;
+  text-align: right; }
+#fail { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px;
+  text-align: center; color: var(--ink); }
+#fail.on { display: flex; }
+aside { background: var(--panel); border-left: 1px solid var(--rule); overflow-y: auto; min-height: 0;
+  padding: 16px 16px 28px; display: flex; flex-direction: column; gap: 20px; -webkit-overflow-scrolling: touch; }
+section { display: flex; flex-direction: column; gap: 8px; }
+h2 { margin: 0; font: 600 13px/1.2 var(--display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+  padding-bottom: 6px; border-bottom: 1px solid var(--rule); font-size: 15px; }
+.parts { display: flex; flex-direction: column; }
+.part { display: grid; grid-template-columns: 20px 14px minmax(0, 1fr); gap: 8px; align-items: start;
+  padding: 6px 0; cursor: pointer; }
+.part input, .switch input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+.swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--rule); margin-top: 3px; }
+.part b { font-weight: 500; display: block; }
+.part small, .foot { color: var(--muted); font-size: 12.5px; }
+.switches { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.switch { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; padding: 4px 0; }
+dl { margin: 0; display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 5px 12px; }
+dt { color: var(--muted); }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+h3 { margin: 6px 0 0; font: 600 16px/1.2 var(--display); letter-spacing: 0.03em; }
+.mass summary { display: grid; grid-template-columns: minmax(0, 1fr) 4.2em 3.2em; gap: 8px; align-items: baseline;
+  cursor: pointer; padding: 5px 0 2px; list-style: none; }
+.mass summary::-webkit-details-marker { display: none; }
+.mass summary span:first-child::before { content: "+"; display: inline-block; width: 1em; color: var(--muted); }
+.mass details[open] summary span:first-child::before { content: "\2212"; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.share { color: var(--muted); }
+.bar { height: 4px; background: var(--rule); border-radius: 2px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.mass ul { margin: 6px 0 4px 1em; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px;
+  color: var(--muted); font-size: 13px; }
+.mass li { display: grid; grid-template-columns: minmax(0, 1fr) 4.2em; gap: 8px; }
+.total { display: grid; grid-template-columns: minmax(0, 1fr) 4.2em 3.2em; gap: 8px; font-weight: 600;
+  border-top: 1px solid var(--rule); padding-top: 8px; margin-top: 4px; }
+@media (max-width: 820px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 56% 44%; }
+  aside { border-left: 0; border-top: 1px solid var(--rule); }
+  #title h1 { font-size: 26px; }
+  #title p, #hint { display: none; }
+  #views { left: 10px; bottom: 10px; }
+}
+</style>
+<script type="importmap">
+{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+             "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<main>
+  <div id="stage">
+    <canvas id="view" tabindex="0" aria-label="3D model of N-001. Drag to rotate, scroll or pinch to zoom."></canvas>
+    <svg id="leaders" aria-hidden="true"></svg>
+    <div id="tags" aria-hidden="true"></div>
+    <div id="title"><h1 id="name">N-001</h1><p id="subtitle">Solar observation aircraft, concept model</p></div>
+    <div id="views" role="group" aria-label="View">
+      <button type="button" data-view="iso">Three-quarter</button>
+      <button type="button" data-view="top">Top</button>
+      <button type="button" data-view="front">Front</button>
+      <button type="button" data-view="side">Side</button>
+      <button type="button" data-view="below">Below</button>
+    </div>
+    <div id="hint">Drag to rotate. Scroll or pinch to zoom.<br>Right-drag or two fingers to move.</div>
+    <div id="fail" role="alert"></div>
+  </div>
+  <aside>
+    <section>
+      <h2>Show</h2>
+      <div class="parts" id="parts"></div>
+      <div class="switches">
+        <label class="switch"><input type="checkbox" id="sw-inside"><span>See inside the body</span></label>
+        <label class="switch"><input type="checkbox" id="sw-dims" checked><span>Dimensions</span></label>
+        <label class="switch"><input type="checkbox" id="sw-labels"><span>Labels</span></label>
+      </div>
+    </section>
+    <section id="facts"><h2>Key figures</h2></section>
+    <section class="mass" id="mass"><h2>Weight</h2></section>
+    <p class="foot" id="foot"></p>
+  </aside>
+</main>
+<!--MODEL-->
+<script type="module">
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
+  if (text != null) e.textContent = text; return e; };
+const fail = msg => { $("fail").textContent = msg; $("fail").classList.add("on"); };
+
+async function loadModel() {
+  const inline = $("model");
+  if (inline) return JSON.parse(inline.textContent);
+  const r = await fetch("model.json");
+  if (!r.ok) throw new Error("model.json: " + r.status);
+  return r.json();
+}
+
+// ---- The panel: works even if the 3D library cannot load --------------------------------
+function buildPanel(m, state, onChange) {
+  $("name").textContent = m.name;
+  $("subtitle").textContent = m.subtitle;
+  for (const g of m.groups) {
+    const row = el("label", "part");
+    const box = el("input"); box.type = "checkbox"; box.id = "show-" + g.id; box.checked = state.on[g.id];
+    box.addEventListener("change", () => { state.on[g.id] = box.checked; onChange(); });
+    const sw = el("span", "swatch");
+    const c = m.parts[g.parts[0]].colour.map(v => Math.round(v * 255));
+    sw.style.background = `rgb(${c[0]},${c[1]},${c[2]})`;
+    const text = el("span"); text.append(el("b", null, g.label), el("small", null, g.note));
+    row.append(box, sw, text);
+    $("parts").append(row);
+  }
+  for (const [id, key] of [["sw-inside", "inside"], ["sw-dims", "dims"], ["sw-labels", "labels"]]) {
+    $(id).checked = state[key];
+    $(id).addEventListener("change", () => { state[key] = $(id).checked; onChange(); });
+  }
+  for (const sec of m.facts) {
+    $("facts").append(el("h3", null, sec.title));
+    const dl = el("dl");
+    for (const r of sec.rows) dl.append(el("dt", null, r.label), el("dd", null, r.value));
+    $("facts").append(dl);
+  }
+  const biggest = Math.max(...m.masses.map(g => g.kg));
+  for (const g of m.masses) {
+    const d = el("details"), s = el("summary");
+    s.append(el("span", null, g.group), el("span", "num", g.kg.toFixed(2) + " kg"),
+             el("span", "num share", Math.round(100 * g.kg / m.mass_kg) + " %"));
+    const bar = el("div", "bar"), fill = el("i"); fill.style.width = (100 * g.kg / biggest) + "%"; bar.append(fill);
+    const ul = el("ul");
+    for (const p of g.parts) { const li = el("li"); li.append(el("span", null, p.name),
+      el("span", "num", p.kg < 0.1 ? Math.round(p.kg * 1000) + " g" : p.kg.toFixed(2) + " kg")); ul.append(li); }
+    d.append(s, bar, ul);
+    $("mass").append(d);
+  }
+  const total = el("div", "total");
+  total.append(el("span", null, "All-up weight"), el("span", "num", m.mass_kg.toFixed(2) + " kg"), el("span"));
+  $("mass").append(total);
+  $("foot").textContent = m.note + " Model output, nothing built or measured. Generated " + m.generated
+    + (m.commit ? " from commit " + m.commit : "") + ".";
+}
+
+// ---- The 3D view ------------------------------------------------------------------------
+async function buildView(m, state) {
+  const THREE = await import("three");
+  const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
+  const canvas = $("view"), stage = $("stage"), tags = $("tags");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 20, 60000);
+  camera.up.set(0, 0, 1);                       // the model's z is up
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a94a0, 1.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  scene.add(sun, sun.target);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true; controls.dampingFactor = 0.12;
+  controls.minDistance = 150; controls.maxDistance = 30000;
+
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x6f7c89 });
+  const markMat = new THREE.LineBasicMaterial({ color: 0xc0432a });
+  const meshes = {};                            // CAD part name -> THREE.Group
+  const box = new THREE.Box3();
+  for (const [name, p] of Object.entries(m.parts)) {
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(p.v.length);
+    for (let i = 0; i < pos.length; i++) pos[i] = p.v[i] * m.unit_mm;
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(p.i);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...p.colour), roughness: 0.62, metalness: 0.05,
+      side: THREE.DoubleSide, transparent: p.opacity < 1, opacity: p.opacity, depthWrite: p.opacity === 1,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    const g = new THREE.Group();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = p.opacity < 1 ? 2 : 0;
+    g.add(mesh);
+    if (p.opacity > 0.5) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 28), edgeMat));
+    g.userData = { mat, base: p.opacity, seeThrough: p.see_through };
+    meshes[name] = g; scene.add(g);
+    box.expandByObject(mesh);
+  }
+  const centre = box.getCenter(new THREE.Vector3());
+
+  // Dimension lines with their text, and named points.
+  const dims = new THREE.Group(); scene.add(dims);
+  const floating = [];                          // {node, at: Vector3, kind, group}
+  for (const d of m.dimensions) {
+    const a = new THREE.Vector3(...d.a), b = new THREE.Vector3(...d.b);
+    const along = b.clone().sub(a).normalize();
+    const tick = new THREE.Vector3(0, 0, 1).cross(along);
+    if (tick.lengthSq() < 0.01) tick.set(1, 0, 0);
+    tick.normalize().multiplyScalar(22);
+    const pts = [a, b, a.clone().add(tick), a.clone().sub(tick), b.clone().add(tick), b.clone().sub(tick)];
+    dims.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), markMat));
+    const node = el("div", "tag dim", d.text); tags.append(node);
+    floating.push({ node, at: a.clone().add(b).multiplyScalar(0.5), kind: "dims", centred: true, ends: [a, b] });
+  }
+  const svg = (tag, cls) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    if (cls) e.setAttribute("class", cls); $("leaders").append(e); return e; };
+  for (const l of m.labels) {
+    const node = el("div", "tag name", l.text); tags.append(node);
+    floating.push({ node, at: new THREE.Vector3(...l.at), kind: "labels", group: l.group,
+                    line: svg("line", l.mark), dot: svg("circle", l.mark) });
+  }
+  const measure = () => { for (const f of floating) { f.w = f.node.offsetWidth; f.h = f.node.offsetHeight; } };
+  measure();
+  document.fonts?.ready.then(measure);
+
+  function theme() {
+    const css = getComputedStyle(document.documentElement);
+    renderer.setClearColor(new THREE.Color(css.getPropertyValue("--paper").trim()), 1);
+    edgeMat.color.set(css.getPropertyValue("--edge").trim());
+    markMat.color.set(css.getPropertyValue("--mark").trim());
+  }
+  theme();
+  new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+
+  function apply() {
+    for (const g of m.groups) for (const part of g.parts) meshes[part].visible = state.on[g.id];
+    for (const g of Object.values(meshes)) {
+      const u = g.userData;
+      if (!u.seeThrough) continue;
+      u.mat.transparent = state.inside; u.mat.opacity = state.inside ? 0.22 : u.base;
+      u.mat.depthWrite = !state.inside; g.children[0].renderOrder = state.inside ? 3 : 0;
+      u.mat.needsUpdate = true;
+    }
+    dims.visible = state.dims;
+  }
+
+  // Direction from the model to the camera for each named view (x aft, y right, z up).
+  const VIEWS = { iso: [-0.62, -0.62, 0.48], top: [0.0001, 0, 1], front: [-1, 0, 0.0001], side: [0, -1, 0.0001],
+                  below: [-0.5, -0.55, -0.67] };
+  const corners = [];
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z])
+    corners.push(new THREE.Vector3(x, y, z).sub(centre));
+  function look(name) {
+    const dir = new THREE.Vector3(...VIEWS[name]).normalize();
+    const right = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanH = tanV * camera.aspect;
+    let dist = 0;                               // far enough back that every corner of the box is in frame
+    for (const c of corners)
+      dist = Math.max(dist, c.dot(dir) + Math.max(Math.abs(c.dot(right)) / tanH, Math.abs(c.dot(up)) / tanV));
+    controls.target.copy(centre);
+    camera.position.copy(centre).addScaledVector(dir, dist * 1.12);
+    controls.update();
+    for (const b of document.querySelectorAll("#views button")) b.setAttribute("aria-pressed", b.dataset.view === name);
+  }
+  for (const b of document.querySelectorAll("#views button")) b.addEventListener("click", () => look(b.dataset.view));
+  controls.addEventListener("start", () => {
+    for (const b of document.querySelectorAll("#views button")) b.setAttribute("aria-pressed", "false");
+  });
+
+  let w = 0, h = 0;
+  function resize() {
+    const nw = stage.clientWidth, nh = stage.clientHeight;
+    if (nw === w && nh === h || !nw || !nh) return false;
+    const first = !w;
+    w = nw; h = nh;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    if (first) look("iso");
+    return true;
+  }
+
+  const v = new THREE.Vector3();
+  function frame() {
+    resize();
+    controls.update();
+    sun.position.copy(camera.position).add(v.set(0, 0, 1500));
+    sun.target.position.copy(controls.target);
+    renderer.render(scene, camera);
+    const placed = [];                          // boxes already taken, so that tags do not sit on each other
+    for (const f of floating) {
+      const shown = state[f.kind] && (!f.group || state.on[f.group]);
+      v.copy(f.at).project(camera);
+      let hide = !shown || v.z > 1 || v.z < -1;
+      if (!hide && f.ends) {                    // a dimension seen end-on says nothing: drop its text
+        const [p, q] = f.ends.map(e => e.clone().project(camera));
+        hide = Math.hypot((p.x - q.x) * w, (p.y - q.y) * h) / 2 < 36;
+      }
+      f.node.style.display = hide ? "none" : "";
+      if (f.dot) { f.dot.style.display = f.line.style.display = hide ? "none" : ""; }
+      if (hide) continue;
+      const x = (v.x + 1) / 2 * w, y = (1 - v.y) / 2 * h;
+      let left = f.centred ? x - f.w / 2 : x + 14, top = f.centred ? y - f.h * 1.3 : y - f.h / 2;
+      for (let n = 0; n < 12 && placed.some(r => left < r.x + r.w + 4 && left + f.w + 4 > r.x
+                                               && top < r.y + r.h + 2 && top + f.h + 2 > r.y); n++)
+        top += (f.centred ? -1 : 1) * (f.h + 3);
+      placed.push({ x: left, y: top, w: f.w, h: f.h });
+      f.node.style.transform = `translate(${left}px,${top}px)`;
+      if (f.dot) {
+        f.dot.setAttribute("cx", x); f.dot.setAttribute("cy", y); f.dot.setAttribute("r", 3.5);
+        f.line.setAttribute("x1", x); f.line.setAttribute("y1", y);
+        f.line.setAttribute("x2", left); f.line.setAttribute("y2", top + f.h / 2);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  apply();
+  requestAnimationFrame(frame);
+  return apply;
+}
+
+async function start(saved) {
+  let m;
+  try { m = await loadModel(); }
+  catch (e) { fail("The model data did not load. Open this page from a web server, or rebuild it with --inline."); return; }
+  const state = { on: {}, inside: false, dims: true, labels: false };
+  for (const g of m.groups) state.on[g.id] = g.on;
+  if (saved && saved.on) {                      // put back what was switched before a reload
+    for (const id of Object.keys(state.on)) if (typeof saved.on[id] === "boolean") state.on[id] = saved.on[id];
+    for (const k of ["inside", "dims", "labels"]) if (typeof saved[k] === "boolean") state[k] = saved[k];
+  }
+  window.claude?.hot?.snapshot?.(() => state);
+  let apply = () => {};
+  buildPanel(m, state, () => apply());
+  try { apply = await buildView(m, state); }
+  catch (e) { fail("The 3D view could not start in this browser. The figures beside it are still correct."); console.error(e); }
+}
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>

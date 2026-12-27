@@ -130,7 +130,7 @@ def build(c: N.Concept) -> cq.Assembly:
         "avionics": avionics,
         "skid": skid,
     }
-    if N.LAUNCH_METHOD != "hand":      # open hook for the bungee ring, ahead of the balance point
+    if "release_ms" in c.launch:       # bungee-launched: open hook for the ring, ahead of the balance point
         hook_x = c.balance["cg_x_m"] * 1000 - N.HOOK_AHEAD_OF_CG_M * 1000
         parts["launch_hook"] = cq.Solid.makeBox(30, 6, 22, Vector(hook_x - 15, -3, -r - 14))
     asm = cq.Assembly(name=ROOT)

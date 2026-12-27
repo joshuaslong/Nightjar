@@ -1,0 +1,191 @@
+"""N-001 in the browser: python -m quav.n001_viewer [outdir] [--inline]
+
+Turns the CadQuery model in quav.n001_cad into triangles and writes a small web
+page that shows them: rotate, zoom, show or hide the main parts, and read the
+key dimensions and weights. Everything on the page comes from quav.n001, so
+running this again after a design change refreshes the view.
+
+Writes index.html and model.json. A browser will not load model.json from a
+file:// address, so either serve the folder (python -m http.server -d out/n001_viewer)
+or pass --inline to get one self-contained index.html.
+
+An unarmed observation aircraft: the only payload is a camera.
+"""
+import datetime
+import json
+import pathlib
+import subprocess
+import sys
+
+from . import n001 as N
+from . import n001_cad
+
+TEMPLATE = pathlib.Path(__file__).parent / "viewer" / "n001_viewer.html"
+INLINE_MARK = "<!--MODEL-->"
+TOLERANCE_MM = 0.15       # how far a flat triangle may sit from the true surface
+ANGLE_RAD = 0.15
+UNIT_MM = 0.1             # vertices are stored as whole tenths of a millimetre
+
+# What the person can switch on and off: (id, label, note, CAD parts, shown at first)
+GROUPS = [
+    ("wing", "Wing", "three panels, tips raised {dihedral:g} degrees", ("wing_centre", "wing_tip_right", "wing_tip_left"), True),
+    ("solar", "Solar cells", "{cells} cut strips on the upper surface", ("solar_cells",), True),
+    ("body", "Body", "pod, tail boom and landing skids", ("fuselage", "skid"), True),
+    ("camera", "Camera", "{camera}, shown lowered", ("camera",), True),
+    ("tail", "Tail", "V-tail, two panels", ("tail",), True),
+    ("prop", "Propeller, folded", "blades lying back along the nose", ("prop_folded",), True),
+    ("disc", "Propeller, turning", "the {prop_mm:.0f} mm disc it sweeps", ("prop_disc",), True),
+    ("hook", "Bungee hook", "under the belly, {hook_mm:.0f} mm ahead of the balance point", ("launch_hook",), True),
+    ("battery", "Battery", "{battery_cells} cells inside the pod", ("battery",), True),
+    ("avionics", "Avionics", "autopilot and radios, inside the nose", ("avionics",), True),
+]
+SEE_THROUGH = ("fuselage",)   # made see-through by the page's "see inside" switch
+
+
+def mesh(shape) -> dict:
+    """Triangles for one CAD part: flat lists of vertex coordinates and corner indices."""
+    vertices, triangles = shape.tessellate(TOLERANCE_MM, ANGLE_RAD)
+    v = [round(c / UNIT_MM) for p in vertices for c in (p.x, p.y, p.z)]
+    return {"v": v, "i": [i for t in triangles for i in t]}
+
+
+def _commit() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                              cwd=pathlib.Path(__file__).parent, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _box(meshes: dict, names) -> dict:
+    """Overall box (mm) around some parts, from their triangles. The CAD kernel's own boxes
+    are loose around curved surfaces, by several millimetres on the wing."""
+    out = {}
+    for k, axis in enumerate("xyz"):
+        values = [c * UNIT_MM for n in names if n in meshes for c in meshes[n]["v"][k::3]]
+        out[axis] = (min(values), max(values))
+    return out
+
+
+def facts(c: N.Concept) -> list:
+    """The numbers shown beside the model, in sections of (label, value)."""
+    a, d, bat = c.aircraft, c.design, N.battery()
+    motor = c.masses["Propulsion"]["motor"]
+    climb = N.climb_out(c)["cruise speed"]
+    wires = N.strings(c.cells)
+    sizes = [("Wingspan", f"{d.span_m:.2f} m"), ("Wing area", f"{d.wing_area_m2:.2f} m²"),
+             ("Length", f"{d.fuselage_len_m:.2f} m"), ("Propeller", f"{d.prop_dia_m * 1000:.0f} mm, folding"),
+             ("Body", f"{N.POD_WIDTH_M * 1000:.0f} mm wide, {N.POD_DEPTH_M * 1000:.0f} mm deep")]
+    flight = [("All-up weight", f"{c.mass_kg:.2f} kg"), ("Stall speed", f"{N.STALL_MS:.0f} m/s"),
+              ("Cruise speed", f"{a.cruise_ms:.0f} m/s"),
+              ("Climb at full power", f"{climb['climb_ms']:.1f} m/s (sized for {N.CLIMB_MS:g})")]
+    power = [("Motor", f"{motor * 1000:.0f} g, {c.motor_peak_w:.0f} W at full power"),
+             ("Battery", f"{bat['cells']} cells, {bat['wh']:.0f} Wh, {bat['kg']:.2f} kg"),
+             ("Solar cells", f"{len(c.cells)} strips, {c.cell_area_m2:.2f} m² "
+                             f"({c.cell_area_m2 / d.wing_area_m2:.0%} of the wing)"),
+             ("Cells per panel", f"{wires['centre']['cells']} centre, {wires['right tip']['cells']} each tip")]
+    if "release_ms" in c.launch:
+        launch = [("Launch", "ground bungee from a cradle"),
+                  ("Leaves the bungee at", f"{c.launch['release_ms']:.1f} m/s"),
+                  ("Hook", f"{N.HOOK_AHEAD_OF_CG_M * 1000:.0f} mm ahead of the balance point"),
+                  ("Bungee pull", f"{c.launch['pull_n']:.0f} N at full stretch")]
+    else:
+        launch = [("Launch", "thrown by hand"), ("Throw", f"{c.launch['throw_ms']:.0f} m/s")]
+    payload = [("Camera", f"{N.CAMERA_NAME}, {N.CAMERA_KG * 1000:.0f} g"),
+               ("Camera size", f"{N.CAMERA_WIDTH_M * 1000:.0f} x {N.CAMERA_HEIGHT_M * 1000:.0f} mm")]
+    return [("Size", sizes), ("Flight", flight), ("Power", power), ("Launch", launch), ("Payload", payload)]
+
+
+def dimensions(c: N.Concept, meshes: dict) -> list:
+    """Dimension lines drawn in the 3D view: two end points (mm) and the text between them."""
+    d = c.design
+    wing = _box(meshes, ("wing_centre", "wing_tip_right", "wing_tip_left"))
+    whole = _box(meshes, ("fuselage", "tail", "prop_folded"))
+    tail = _box(meshes, ("tail",))
+    joint = N.joint_y_m(d) * 1000
+    span = wing["y"][1] - wing["y"][0]
+    ahead, behind = wing["x"][0] - 90, wing["x"][1] + 90      # clear of the wing's two edges
+    above = tail["z"][1] + 70
+    r = d.prop_dia_m * 500
+    return [
+        {"a": [ahead, wing["y"][0], wing["z"][1]], "b": [ahead, wing["y"][1], wing["z"][1]],
+         "text": f"{span:.0f} mm tip to tip"},
+        {"a": [behind, -joint, wing["z"][0]], "b": [behind, joint, wing["z"][0]],
+         "text": f"{2 * joint:.0f} mm centre panel"},
+        {"a": [whole["x"][0], 0, above], "b": [whole["x"][1], 0, above],
+         "text": f"{whole['x'][1] - whole['x'][0]:.0f} mm long"},
+        {"a": [-60, 0, -r], "b": [-60, 0, r], "text": f"{2 * r:.0f} mm propeller"},
+        {"a": [tail["x"][1] + 70, tail["y"][0], tail["z"][1]], "b": [tail["x"][1] + 70, tail["y"][1], tail["z"][1]],
+         "text": f"{tail['y'][1] - tail['y'][0]:.0f} mm tail"},
+    ]
+
+
+def labels(c: N.Concept, meshes: dict) -> list:
+    """Named points in the 3D view: where the tag points (mm) and what it says."""
+    st = c.balance["stations"]
+    r = N.POD_DEPTH_M * 500
+    motor = c.masses["Propulsion"]["motor"]
+    out = [{"at": [80, 0, 0], "text": f"Motor, {motor * 1000:.0f} g", "group": "body"},
+           {"at": [st["camera"] * 1000, 0, -r - N.CAMERA_BALL_BELOW_M * 1000], "text": "Camera ball", "group": "camera"},
+           {"at": [c.balance["battery_x_m"] * 1000, 0, 0], "text": "Battery", "group": "battery"},
+           {"at": [st["nose_end"] * 1000 + 60, 0, 12], "text": "Avionics", "group": "avionics"},
+           {"at": [c.balance["cg_x_m"] * 1000, 0, 0], "text": "Balance point", "group": None, "mark": "cg"}]
+    if "launch_hook" in meshes:
+        b = _box(meshes, ("launch_hook",))
+        out.append({"at": [sum(b["x"]) / 2, 0, b["z"][0]], "text": "Bungee hook", "group": "hook"})
+    return out
+
+
+def model(c: N.Concept, asm=None) -> dict:
+    """Everything the page needs, as plain data."""
+    asm = n001_cad.build(c) if asm is None else asm
+    d = c.design
+    names = n001_cad.part_names(asm)
+    fill = dict(dihedral=N.TIP_DIHEDRAL_DEG, cells=len(c.cells), camera=N.CAMERA_NAME,
+                prop_mm=d.prop_dia_m * 1000, hook_mm=N.HOOK_AHEAD_OF_CG_M * 1000,
+                battery_cells=N.SERIES * N.PARALLEL)
+    groups = [{"id": gid, "label": label, "note": note.format(**fill), "on": on,
+               "parts": [p for p in parts if p in names]}
+              for gid, label, note, parts, on in GROUPS if any(p in names for p in parts)]
+    grouped = {p for g in groups for p in g["parts"]}
+    missing = [n for n in names if n not in grouped]
+    if missing:
+        raise ValueError(f"CAD parts without a place in the viewer: {missing}")
+    meshes = {name: mesh(asm.objects[name].obj.val()) for name in names}
+    parts = {}
+    for name in names:
+        colour = n001_cad.COLOURS[name]
+        parts[name] = {"colour": list(colour[:3]), "opacity": colour[3] if len(colour) > 3 else 1.0,
+                       "see_through": name in SEE_THROUGH, **meshes[name]}
+    masses = [{"group": g, "kg": round(sum(p.values()), 4),
+               "parts": [{"name": n, "kg": round(kg, 4)} for n, kg in p.items()]}
+              for g, p in c.masses.items()]
+    return {"name": "N-001", "subtitle": "Solar observation aircraft, concept model",
+            "note": "Unarmed; the only payload is a camera. Concept shapes from the design model, not for manufacture.",
+            "generated": datetime.date.today().isoformat(), "commit": _commit(),
+            "unit_mm": UNIT_MM, "mass_kg": round(c.mass_kg, 4),
+            "facts": [{"title": t, "rows": [{"label": k, "value": v} for k, v in rows]} for t, rows in facts(c)],
+            "masses": masses, "dimensions": dimensions(c, meshes), "labels": labels(c, meshes),
+            "groups": groups, "parts": parts}
+
+
+def write(outdir: str = "out/n001_viewer", inline: bool = False) -> pathlib.Path:
+    out = pathlib.Path(outdir)
+    out.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(model(N.concept()), separators=(",", ":"))
+    page = TEMPLATE.read_text()
+    if INLINE_MARK not in page:
+        raise ValueError("viewer template has lost its model marker")
+    if inline:
+        page = page.replace(INLINE_MARK, '<script id="model" type="application/json">'
+                            + data.replace("</", "<\\/") + "</script>")
+    else:
+        (out / "model.json").write_text(data)
+    path = out / "index.html"
+    path.write_text(page)
+    return path
+
+
+if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if a != "--inline"]
+    print(write(*args[:1], inline="--inline" in sys.argv))
