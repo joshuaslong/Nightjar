@@ -31,7 +31,8 @@ from .ead import ION_MOBILITY, peek_field
 
 EPS0 = 8.854e-12
 NODE_RADIUS_FACTOR = math.exp(-math.pi / 2)  # effective radius of a 5-point node, in cells
-RELAX = 0.5
+RELAX = 0.5        # starting under-relaxation; halved whenever the iteration oscillates
+RELAX_MIN = 0.02
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,7 @@ def simulate(grid: Grid, wires, collector_mask, v_ms: float = 0.0,
     phi = phi_l.copy()
     currents = np.zeros(len(active))
     converged = False
+    relax, last_step = RELAX, 0.0
     for it in range(1, max_iter + 1):
         wx, wy = mesh.face_velocities(phi, mobility, v_ms)
         rho_hat = [mesh.transport(wx, wy, v_ms, k) for k in nodes]
@@ -236,8 +238,12 @@ def simulate(grid: Grid, wires, collector_mask, v_ms: float = 0.0,
         new = np.clip(np.linalg.solve(a, target - flux_l[nodes]), 0.0, None)
         phi_new = phi_l + sum(i * p for i, p in zip(new, psi))
         change = np.max(np.abs(new - currents)) / max(np.max(new), 1e-30)
+        step = float(new.sum() - currents.sum())
+        if step * last_step < 0:   # overshooting back and forth: damp harder
+            relax = max(RELAX_MIN, 0.5 * relax)
+        last_step = step
         currents = new
-        phi = (1 - RELAX) * phi + RELAX * phi_new
+        phi = (1 - relax) * phi + relax * phi_new
         if change < tol and it > 3:
             converged = True
             break

@@ -108,3 +108,10 @@ def test_min_gap_is_distance_to_nearest_collector_surface():
     grid = Grid(-0.06, 0.12, -0.08, 0.08, 0.001)
     assert min_gap(grid, Wire(0.0, 0.0, A, 1.0), circle(0.056, 0.0, 0.006)) == pytest.approx(
         0.05, abs=0.0015)
+
+
+def test_strongly_driven_thin_wire_converges_without_oscillating():
+    # 20 um wire at ~15x onset used to bounce between two states forever
+    grid = Grid(-0.2, 0.3, -0.12, 0.12, 0.004)
+    r = simulate(grid, [Wire(-0.08, 0.0, 2e-5, 60e3)], circle(0.02, 0.0, 0.02), v_ms=11.6)
+    assert r.converged and r.iterations < 100
