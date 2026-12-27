@@ -25,3 +25,11 @@ def test_airfoil_area_and_extent():
     assert m.sum() * h * h == pytest.approx(0.685 * 0.12 * 0.18**2, rel=0.04)
     assert x[m].min() >= 0.0 and x[m].max() <= 0.18
     assert m.shape == x.shape
+
+
+def test_leading_and_trailing_edge_points_count_as_wing_whatever_the_rounding():
+    m = airfoil("4412", 0.18, 0.0, 0.0)
+    for eps in (0.0, 1e-17, -1e-17, 3e-16, -3e-16):
+        assert m(np.array([eps]), np.array([0.0]))[0]
+        assert m(np.array([eps]), np.array([eps]))[0]
+    assert not m(np.array([-1e-6]), np.array([0.0]))[0]

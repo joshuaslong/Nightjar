@@ -45,9 +45,17 @@ def airfoil(code: str, chord: float, x_le: float, z_le: float):
     pts = [(x_le + px * chord, z_le + pz * chord) for px, pz in upper + lower[-2:0:-1]]
     path = Path(pts)
 
+    nose = np.array([x_le, z_le])
+    snap = 1e-9 * chord
+
     def mask(x, y):
         flat = np.column_stack([np.ravel(x), np.ravel(y)])
-        return path.contains_points(flat).reshape(np.shape(x))
+        inside = path.contains_points(flat)
+        # A grid node that lands exactly on the leading-edge point sits on the polygon
+        # boundary, where rounding would otherwise decide membership at random and move
+        # the effective electrode gap by a whole cell.
+        inside |= np.hypot(*(flat - nose).T) <= snap
+        return inside.reshape(np.shape(x))
     return mask
 
 

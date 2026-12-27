@@ -31,8 +31,9 @@ from .ead import ION_MOBILITY, peek_field
 
 EPS0 = 8.854e-12
 NODE_RADIUS_FACTOR = math.exp(-math.pi / 2)  # effective radius of a 5-point node, in cells
-RELAX = 0.5        # starting under-relaxation; halved whenever the iteration oscillates
-RELAX_MIN = 0.02
+ANDERSON_DEPTH = 6
+ANDERSON_BETA = 0.3
+MAX_ITER = 300
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class FieldResult:
     lift_n_per_m: float
     power_w_per_m: float
     collected_fraction: float
+    escaped_fraction: float
     converged: bool
     iterations: int
     in_corona: list[bool]
@@ -146,8 +148,12 @@ class _Mesh:
         wy = mobility * (phi[self.ya] - phi[self.yb]) / self.h
         return wx, wy
 
-    def transport(self, wx, wy, v_ms, source_node: int):
-        """Upwind steady transport of charge from a unit current source (1 A/m)."""
+    def transport(self, wx, wy, v_ms, source_node: int, absorb):
+        """Upwind steady transport of charge from a unit current source (1 A/m).
+
+        absorb marks nodes that remove any charge reaching them: collectors and
+        wires that are not emitting.
+        """
         h, n = self.h, self.n
         diag = np.zeros(n)
         rows, cols, vals = [], [], []
@@ -161,8 +167,8 @@ class _Mesh:
         np.add.at(diag, self.right, h * max(v_ms, 0.0))
         np.add.at(diag, self.left, h * max(-v_ms, 0.0))
         rows, cols, vals = map(np.concatenate, (rows, cols, vals))
-        keep = ~self.collector[rows] & ~self.collector[cols] & (vals != 0.0)
-        diag = np.where(self.collector, 1.0, diag + 1e-12 * diag.max())
+        keep = ~absorb[rows] & ~absorb[cols] & (vals != 0.0)
+        diag = np.where(absorb, 1.0, diag + 1e-12 * diag.max())
         mat = sp.coo_matrix((np.concatenate([vals[keep], diag]),
                              (np.concatenate([rows[keep], np.arange(n)]),
                               np.concatenate([cols[keep], np.arange(n)]))), shape=(n, n)).tocsc()
@@ -170,17 +176,26 @@ class _Mesh:
         rhs[source_node] = 1.0
         return spsolve(mat, rhs)
 
-    def forces_and_collection(self, phi, rho, wx, wy):
-        h = self.h
+    def force(self, phi, rho, wx, wy):
+        """Force on the air per metre of span: sum of upwinded charge times field."""
         out = []
-        collected = 0.0
         for a, b, w in ((self.xa, self.xb, wx), (self.ya, self.yb, wy)):
             up = np.where(w > 0, rho[a], rho[b])
-            out.append(float(np.sum(up * (phi[a] - phi[b])) * h))
-            flux = h * w * up
-            collected += float(np.sum(flux[self.collector[b] & ~self.collector[a]])
-                               - np.sum(flux[self.collector[a] & ~self.collector[b]]))
-        return out[0], out[1], collected
+            out.append(float(np.sum(up * (phi[a] - phi[b])) * self.h))
+        return out[0], out[1]
+
+    def inflow(self, rho, wx, wy, target):
+        """Current per metre flowing into the nodes marked by target."""
+        total = 0.0
+        for a, b, w in ((self.xa, self.xb, wx), (self.ya, self.yb, wy)):
+            flux = self.h * w * np.where(w > 0, rho[a], rho[b])
+            total += float(np.sum(flux[target[b] & ~target[a]]) - np.sum(flux[target[a] & ~target[b]]))
+        return total
+
+    def escaped(self, rho, v_ms):
+        """Current per metre carried out of the box by the free stream."""
+        wall = self.right if v_ms >= 0 else self.left
+        return float(self.h * abs(v_ms) * np.sum(rho[wall]))
 
 
 def laplace_line_charges(grid: Grid, wires, collector_mask) -> list[float]:
@@ -192,7 +207,7 @@ def laplace_line_charges(grid: Grid, wires, collector_mask) -> list[float]:
 
 
 def min_gap(grid: Grid, wire: Wire, collector_mask) -> float:
-    """Shortest distance from a wire to any collector, to within a grid cell."""
+    """Shortest distance from a wire to any collector node, to within a grid cell."""
     x, y = grid.mesh()
     m = np.asarray(collector_mask(x, y), dtype=bool)
     if not m.any():
@@ -200,8 +215,71 @@ def min_gap(grid: Grid, wire: Wire, collector_mask) -> float:
     return float(np.sqrt((x[m] - wire.x) ** 2 + (y[m] - wire.y) ** 2).min())
 
 
+def _solve_corona(mesh, wires, in_corona, v_ms, mobility, max_iter, tol):
+    """Coupled field and charge solution for a fixed set of emitting wires."""
+    active = [m for m, c in enumerate(in_corona) if c]
+    nodes = [mesh.wire_nodes[m] for m in active]
+    absorb = mesh.collector.copy()
+    for m, k in enumerate(mesh.wire_nodes):
+        if not in_corona[m]:
+            absorb[k] = True
+    solve = mesh.poisson_solver(wires, in_corona)
+    phi_l = solve()
+    flux_l = mesh.lap @ phi_l
+    target = np.array([2 * math.pi * wires[m].radius_m * peek_field(wires[m].radius_m)
+                       for m in active])
+    cell = mesh.h**2 / EPS0
+    v_scale = max(abs(w.voltage_v) for w in wires)
+
+    def step(phi):
+        """One pass: move charge in the field of phi, then re-solve currents and potential."""
+        wx, wy = mesh.face_velocities(phi, mobility, v_ms)
+        rho_hat = [mesh.transport(wx, wy, v_ms, k, absorb) for k in nodes]
+        psi = [solve(r) for r in rho_hat]
+        a = np.array([[(mesh.lap @ psi[m])[k] - rho_hat[m][k] * cell
+                       for m in range(len(active))] for k in nodes])
+        new = np.clip(np.linalg.solve(a, target - flux_l[nodes]), 0.0, None)
+        return new, phi_l + sum(i * p for i, p in zip(new, psi))
+
+    # Fixed-point iteration phi -> step(phi) with Anderson mixing: plain damping
+    # needs ~75 passes on strongly driven wires because the map overshoots.
+    phi = phi_l.copy()
+    currents = np.zeros(len(active))
+    converged = False
+    xs, rs = [], []
+    best = math.inf
+    for it in range(1, max_iter + 1):
+        new, phi_new = step(phi)
+        change = np.max(np.abs(new - currents)) / max(np.max(new), 1e-30)
+        res = phi_new - phi
+        residual = np.max(np.abs(res)) / v_scale
+        currents = new
+        # Converged only when the potential is self-consistent with the charge it
+        # produces, not merely when the iteration has stopped moving.
+        if it > 2 and residual < tol and change < tol:
+            phi, converged = phi_new, True
+            break
+        if residual > 2.0 * best:      # mixing made things worse: restart from here
+            xs, rs = [], []
+        best = min(best, residual)
+        xs.append(phi)
+        rs.append(res)
+        xs, rs = xs[-ANDERSON_DEPTH:], rs[-ANDERSON_DEPTH:]
+        if len(rs) == 1:
+            phi = phi + ANDERSON_BETA * res
+        else:
+            dr = np.stack([rs[-1] - r for r in rs[:-1]], axis=1)
+            dx = np.stack([xs[-1] - x for x in xs[:-1]], axis=1)
+            gamma = np.linalg.lstsq(dr, rs[-1], rcond=None)[0]
+            phi = (xs[-1] - dx @ gamma) + ANDERSON_BETA * (rs[-1] - dr @ gamma)
+
+    wx, wy = mesh.face_velocities(phi, mobility, v_ms)
+    rho = sum(i * mesh.transport(wx, wy, v_ms, k, absorb) for i, k in zip(currents, nodes))
+    return active, currents, phi, rho, wx, wy, converged, it
+
+
 def simulate(grid: Grid, wires, collector_mask, v_ms: float = 0.0,
-             mobility: float = ION_MOBILITY, max_iter: int = 200,
+             mobility: float = ION_MOBILITY, max_iter: int = MAX_ITER,
              tol: float = 1e-3) -> FieldResult:
     wires = list(wires)
     mesh = _Mesh(grid, wires, collector_mask)
@@ -210,52 +288,40 @@ def simulate(grid: Grid, wires, collector_mask, v_ms: float = 0.0,
     # Which wires are above corona onset with no space charge present?
     phi0 = mesh.poisson_solver(wires, [False] * len(wires))()
     flux0 = mesh.lap @ phi0
-    in_corona = [w.voltage_v > 0 and flux0[k] / (2 * math.pi * w.radius_m) > peek_field(w.radius_m)
+    in_corona = [bool(w.voltage_v > 0
+                      and flux0[k] / (2 * math.pi * w.radius_m) > peek_field(w.radius_m))
                  for w, k in zip(wires, mesh.wire_nodes)]
-    active = [m for m, c in enumerate(in_corona) if c]
-    if not active:
-        return FieldResult([0.0] * len(wires), 0.0, 0.0, 0.0, 1.0, True, 0, in_corona,
-                           phi0.reshape(shape), np.zeros(shape), grid)
 
-    solve = mesh.poisson_solver(wires, in_corona)
-    phi_l = solve()
-    flux_l = mesh.lap @ phi_l
-    target = np.array([2 * math.pi * wires[m].radius_m * peek_field(wires[m].radius_m)
-                       for m in active])
-    nodes = [mesh.wire_nodes[m] for m in active]
-    cell = mesh.h**2 / EPS0
-
-    phi = phi_l.copy()
-    currents = np.zeros(len(active))
-    converged = False
-    relax, last_step = RELAX, 0.0
-    for it in range(1, max_iter + 1):
-        wx, wy = mesh.face_velocities(phi, mobility, v_ms)
-        rho_hat = [mesh.transport(wx, wy, v_ms, k) for k in nodes]
-        psi = [solve(r) for r in rho_hat]
-        a = np.array([[(mesh.lap @ psi[m])[k] - rho_hat[m][k] * cell
-                       for m in range(len(active))] for k in nodes])
-        new = np.clip(np.linalg.solve(a, target - flux_l[nodes]), 0.0, None)
-        phi_new = phi_l + sum(i * p for i, p in zip(new, psi))
-        change = np.max(np.abs(new - currents)) / max(np.max(new), 1e-30)
-        step = float(new.sum() - currents.sum())
-        if step * last_step < 0:   # overshooting back and forth: damp harder
-            relax = max(RELAX_MIN, 0.5 * relax)
-        last_step = step
-        currents = new
-        phi = (1 - relax) * phi + relax * phi_new
-        if change < tol and it > 3:
-            converged = True
+    while True:
+        if not any(in_corona):
+            return FieldResult([0.0] * len(wires), 0.0, 0.0, 0.0, 1.0, 0.0, True, 0, in_corona,
+                               phi0.reshape(shape), np.zeros(shape), grid)
+        active, currents, phi, rho, wx, wy, converged, it = _solve_corona(
+            mesh, wires, in_corona, v_ms, mobility, max_iter, tol)
+        # A wire whose discharge is shut off by its neighbours' space charge is a
+        # plain conductor, not a clamped emitter: re-solve with it passive.
+        off = [m for m, i in zip(active, currents) if i <= 0.0]
+        if not off or not converged:
             break
+        for m in off:
+            in_corona[m] = False
 
-    wx, wy = mesh.face_velocities(phi, mobility, v_ms)
-    rho = sum(i * mesh.transport(wx, wy, v_ms, k) for i, k in zip(currents, nodes))
-    fx, fy, collected = mesh.forces_and_collection(phi, rho, wx, wy)
+    fx, fy = mesh.force(phi, rho, wx, wy)
     total = float(currents.sum())
     all_currents = [0.0] * len(wires)
     for m, i in zip(active, currents):
         all_currents[m] = float(i)
     power = float(sum(i * wires[m].voltage_v for m, i in zip(active, currents)))
-    return FieldResult(all_currents, fx, fy, power,
-                       collected / total if total > 0 else 1.0, converged, it, in_corona,
+    collected = mesh.inflow(rho, wx, wy, mesh.collector)
+    for m, k in enumerate(mesh.wire_nodes):
+        if not in_corona[m]:   # ions landing on a non-emitting wire return energy at its voltage
+            node = np.zeros(mesh.n, dtype=bool)
+            node[k] = True
+            landed = mesh.inflow(rho, wx, wy, node)
+            collected += landed
+            power -= landed * wires[m].voltage_v
+    escaped = mesh.escaped(rho, v_ms)
+    frac = (lambda x: x / total) if total > 0 else (lambda x: 0.0)
+    return FieldResult(all_currents, fx, fy, power, frac(collected) if total > 0 else 1.0,
+                       frac(escaped), converged, it, in_corona,
                        phi.reshape(shape), rho.reshape(shape), grid)

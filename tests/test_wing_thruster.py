@@ -67,7 +67,7 @@ def test_wing_as_collector_produces_thrust(run):
     assert run.thrust_n_per_m > 0
     assert run.net_thrust_n_per_m < run.thrust_n_per_m     # wire drag removed
     assert 0.0 < run.collected_fraction <= 1.0
-    assert run.min_gap_m == pytest.approx(0.08, abs=0.006)
+    assert run.min_gap_m == pytest.approx(0.08, abs=0.001)
     assert run.input_power_w_per_m > run.power_w_per_m
 
 

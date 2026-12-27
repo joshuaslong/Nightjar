@@ -16,18 +16,21 @@ import numpy as np
 from .design import Design
 from .ead import (CONVERTER_EFFICIENCY, CONVERTER_KG_PER_KW, CONVERTER_MIN_KG, SPARKOVER_FIELD,
                   WIRE_CD)
-from .field2d import FieldResult, Grid, Wire, min_gap, simulate
-from .shapes import airfoil, circle, union
+from .field2d import FieldResult, Grid, Wire, simulate
+from .shapes import airfoil, circle, naca4, union
 from .sizing import (AVIONICS_W, BATTERY_USABLE, RHO, level_drag_n, mass_breakdown,
                      stall_speed_ms)
 
 WING_SECTION = "4412"
 EMITTER_RADIUS_M = 2.0e-5
-MARGIN_M = 0.30                 # clear space around the electrodes; thrust moves ~3 % beyond this
+MARGIN_M = 0.90                 # clear space around the electrodes; see the box-size check in the report
 WIRE_KG_PER_M = 0.002           # emitter wire plus standoffs, per metre of span
 ION_WIRING_KG = 0.05            # high-voltage leads and insulation
 MIN_SPEED_FACTOR = 1.2          # cruise must be at least this multiple of stall speed
 REAR_COLLECTOR_RADIUS_M = 0.005
+REAR_COLLECTOR_CD = 1.0         # bare rod; a streamlined collector might reach about 0.1
+REAR_COLLECTOR_KG_PER_M = 0.02
+ARC_MARGIN = 0.9                # operate at no more than this fraction of the arcing screen
 
 
 @dataclass
@@ -46,6 +49,7 @@ class WingRun:
     collected_fraction: float | None = None
     currents_a_per_m: list[float] | None = None
     field: FieldResult | None = None
+    extra_mass_kg_per_m: float = 0.0   # rear wire and collector, when fitted
 
     @property
     def usable(self) -> bool:
@@ -61,8 +65,21 @@ def exposed_span_m(d: Design) -> float:
     return d.span_m - d.fuselage_dia_m
 
 
+def _distance_to_wing(chord: float, x: float, y: float) -> float:
+    """Shortest distance from a point to the wing surface (dense polygon approximation)."""
+    upper, lower = naca4(WING_SECTION, 200)
+    pts = np.array(upper + lower) * chord
+    return float(np.hypot(pts[:, 0] - x, pts[:, 1] - y).min())
+
+
+def max_voltage(gap_m: float) -> float:
+    """Highest operating voltage for a gap: ARC_MARGIN of the arcing screen."""
+    return ARC_MARGIN * SPARKOVER_FIELD * gap_m
+
+
 def simulate_wing(d: Design, gap_m: float, z_m: float, voltage_v: float, v_ms: float,
-                  h: float = 0.002, rear: tuple[float, float] | None = None) -> WingRun:
+                  h: float = 0.002, rear: tuple[float, float] | None = None,
+                  margin_m: float = MARGIN_M) -> WingRun:
     """One leading-edge stage. rear=(s, g) adds a second wire s behind the trailing
     edge with its own rod collector a further g behind that wire."""
     chord = d.mean_chord_m
@@ -75,21 +92,26 @@ def simulate_wing(d: Design, gap_m: float, z_m: float, voltage_v: float, v_ms: f
         centre = chord + s + g + REAR_COLLECTOR_RADIUS_M
         mask = union(mask, circle(centre, 0.0, REAR_COLLECTOR_RADIUS_M))
         x_max = centre + REAR_COLLECTOR_RADIUS_M
-    x_min = min(-gap_m, 0.0)
-    half_height = MARGIN_M + abs(z_m)
-    # snap the box to the grid so the wire sits on a node
-    grid = Grid(-math.ceil((MARGIN_M - x_min) / h) * h, math.ceil((x_max + MARGIN_M) / h) * h,
-                -math.ceil(half_height / h) * h, math.ceil(half_height / h) * h, h)
     for w in wires:
-        if bool(mask(*[np.array([c]) for c in (w.x, w.y)])[0]):
+        if bool(mask(np.array([w.x]), np.array([w.y]))[0]):
             raise ValueError(f"wire at ({w.x:.3f}, {w.y:.3f}) lies inside a collector")
-    gaps = [min_gap(grid, w, mask) for w in wires]
+    # Box edges are whole cells away from the leading-edge wire, so it sits on a node.
+    cells = math.ceil(margin_m / h)
+    grid = Grid(-gap_m - cells * h, -gap_m + math.ceil((x_max + gap_m + margin_m) / h) * h,
+                z_m - cells * h, z_m + cells * h, h)
+    gaps = [_distance_to_wing(chord, w.x, w.y) for w in wires]
+    if rear is not None:
+        gaps.append(rear[1])   # rear wire to its own collector
     run = WingRun(gap_m, z_m, voltage_v, v_ms, min(gaps),
-                  arcs=min(gaps) > 0 and voltage_v / min(gaps) > SPARKOVER_FIELD)
+                  arcs=voltage_v / max(min(gaps), 1e-9) > SPARKOVER_FIELD)
     if run.arcs:
         return run
     res = simulate(grid, wires, mask, v_ms=v_ms)
-    wire_drag = 0.5 * RHO * v_ms**2 * 2 * EMITTER_RADIUS_M * WIRE_CD * len(wires)
+    q = 0.5 * RHO * v_ms**2
+    wire_drag = q * 2 * EMITTER_RADIUS_M * WIRE_CD * len(wires)
+    if rear is not None:   # the added collector rod sits in the free stream
+        wire_drag += q * 2 * REAR_COLLECTOR_RADIUS_M * REAR_COLLECTOR_CD
+        run.extra_mass_kg_per_m = WIRE_KG_PER_M + REAR_COLLECTOR_KG_PER_M
     run.converged = res.converged
     run.thrust_n_per_m = res.thrust_n_per_m
     run.net_thrust_n_per_m = res.thrust_n_per_m - wire_drag
@@ -120,14 +142,17 @@ class IonCruise:
     converter_kg: float | None
     mass_kg: float
     endurance_min: float | None
+    too_heavy: bool = False   # enough thrust exists only at a mass that cannot fly this slowly
 
 
-def ion_system_mass(d: Design, discharge_w: float) -> tuple[float, float]:
+def ion_system_mass(d: Design, discharge_w: float,
+                    extra_kg_per_m: float = 0.0) -> tuple[float, float]:
     converter = max(CONVERTER_MIN_KG, CONVERTER_KG_PER_KW * discharge_w / 1000.0)
-    return converter + WIRE_KG_PER_M * exposed_span_m(d) + ION_WIRING_KG, converter
+    electrodes = (WIRE_KG_PER_M + extra_kg_per_m) * exposed_span_m(d)
+    return converter + electrodes + ION_WIRING_KG, converter
 
 
-def ion_cruise(d: Design, curve, v_ms: float) -> IonCruise:
+def ion_cruise(d: Design, curve, v_ms: float, extra_kg_per_m: float = 0.0) -> IonCruise:
     """Does ion thrust alone hold level flight at v_ms after a boosted launch?
 
     curve: (voltage, net thrust N per metre, discharge power W per metre) points
@@ -139,29 +164,39 @@ def ion_cruise(d: Design, curve, v_ms: float) -> IonCruise:
 
     def state(volts, t_per_m, p_per_m):
         discharge = p_per_m * span
-        ion_mass, converter = ion_system_mass(d, discharge)
+        ion_mass, converter = ion_system_mass(d, discharge, extra_kg_per_m)
         mass = mass_breakdown(d, ion_mass_kg=ion_mass, motor_esc_kg=0.0)["total"]
         return {"v": volts, "thrust": t_per_m * span, "drag": level_drag_n(d, mass, v_ms),
                 "discharge": discharge, "converter": converter, "mass": mass}
 
     states = [state(*p) for p in pts]
-    stall = stall_speed_ms(d, states[0]["mass"])
-    if v_ms < MIN_SPEED_FACTOR * stall:
+
+    def flyable(st):   # heavier converters raise the stall speed
+        return v_ms >= MIN_SPEED_FACTOR * stall_speed_ms(d, st["mass"])
+
+    lightest = mass_breakdown(d, ion_mass_kg=ion_system_mass(d, 0.0, extra_kg_per_m)[0],
+                              motor_esc_kg=0.0)["total"]
+    if v_ms < MIN_SPEED_FACTOR * stall_speed_ms(d, lightest):
         raise ValueError(f"{v_ms:.1f} m/s is below {MIN_SPEED_FACTOR} x stall speed "
-                         f"({stall:.1f} m/s)")
-    margins = [s["thrust"] - s["drag"] for s in states]
+                         f"({stall_speed_ms(d, lightest):.1f} m/s)")
+    margins = [st["thrust"] - st["drag"] for st in states]
     hit = next((i for i, m in enumerate(margins) if m >= 0), None)
-    if hit is None:
-        best = max(range(len(states)), key=lambda i: margins[i])
-        s = states[best]
-        return IonCruise(False, v_ms, None, s["thrust"], s["drag"], -margins[best],
-                         None, None, None, s["mass"], None)
+    s = None
     if hit == 0:
         s = states[0]
-    else:  # interpolate to the voltage where thrust equals drag
+    elif hit is not None:   # interpolate to the voltage where thrust equals drag
         f = -margins[hit - 1] / (margins[hit] - margins[hit - 1])
         s = state(*[a + f * (b - a) for a, b in zip(pts[hit - 1], pts[hit])])
         s["thrust"] = s["drag"]
+    if s is not None and not flyable(s):
+        # thrust suffices only with a converter so heavy the aircraft stalls at this speed
+        return IonCruise(False, v_ms, None, s["thrust"], s["drag"], math.inf,
+                         None, None, None, s["mass"], None, too_heavy=True)
+    if s is None:
+        best = max(range(len(states)), key=lambda i: margins[i])
+        st = states[best]
+        return IonCruise(False, v_ms, None, st["thrust"], st["drag"], -margins[best],
+                         None, None, None, st["mass"], None)
     input_w = s["discharge"] / CONVERTER_EFFICIENCY
     endurance = d.battery_wh * BATTERY_USABLE / (input_w + d.payload_power_w + AVIONICS_W) * 60.0
     return IonCruise(True, v_ms, s["v"], s["thrust"], s["drag"], 0.0, s["discharge"], input_w,
