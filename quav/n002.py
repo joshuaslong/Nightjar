@@ -105,7 +105,7 @@ BATTERY_BEHIND_CAMERA_M = 0.03     # the wing is placed so the battery sits this
 TAIL_ARM_PER_SPAN = 0.30
 POD_TAPER_M = 0.70                 # length of the pod-to-boom taper, for a slope under 9 degrees
 CG_STATIC_MARGIN = N.CG_STATIC_MARGIN
-CELLS_PER_BLOCK = 39               # pouch cells on edge, three high and thirteen across the pod
+CELLS_PER_BLOCK = 26               # pouch cells on edge, two high and thirteen across the pod
 BLOCK_LEN_M = 0.135
 
 # --- Launch and landing ------------------------------------------------------------------------
@@ -234,7 +234,7 @@ def wing_structure(d: Design, carried_kg: float, build: str = "ribbed") -> dict:
         parts = {"skins, moulded sandwich": S.SKIN_KG_PER_M2 * perimeter * d.wing_area_m2,
                  f"{4 * PANELS} ribs": 4 * PANELS * rib_each}
     else:
-        ribs = math.ceil(span / RIB_PITCH_M) + 2 * (PANELS - 1)
+        ribs = len(rib_stations(d))
         nose = sum(math.hypot(x1 - x0, z1 - z0) for pts in S.section_points(d.wing_section)
                    for (x0, z0), (x1, z1) in zip(pts, pts[1:]) if x1 <= DBOX_FRAC)
         parts = {"nose skin back to the spar, sandwich": S.SKIN_KG_PER_M2 * nose * d.wing_area_m2,
@@ -256,9 +256,30 @@ def wing_structure(d: Design, carried_kg: float, build: str = "ribbed") -> dict:
     root = line_n * half**2 / 2
     return {"parts_kg": parts, "wing_kg": sum(parts.values()), "joiners": joiners,
             "joiners_kg": 2 * sum(j["kg"] for j in joiners), "root_moment_nm": root,
-            "root_cap_m": caps[0], "spar_depth_m": depth, "stiffness_governs": stiff > 1.0,
+            "root_cap_m": caps[0], "spar_depth_m": depth,
+            "caps": [(0.0, caps[0])] + [(ys[i], caps[i]) for i in range(5, n, 6)] + [(half, CAP_MIN_THICKNESS_M * stiff)], "stiffness_governs": stiff > 1.0,
             "tip_rise_1g_m": tip_rise(1.0),
             "kg_per_m2": sum(parts.values()) / d.wing_area_m2, "carried_kg": carried_kg}
+
+
+def rib_stations(d: Design) -> list:
+    """Span stations (m, signed) of the inner face of every rib: one at each end of each of the
+    five panels and the rest spaced evenly between, no further apart than RIB_PITCH_M."""
+    panel = d.span_m / PANELS
+    bays = math.ceil(panel / RIB_PITCH_M)
+    t = S.RIB_THICKNESS_M
+    out = []
+    for k in range(PANELS):
+        y0 = -d.span_m / 2 + k * panel
+        out += [y0 + i * (panel - t) / bays for i in range(bays + 1)]
+    return out
+
+
+def pack_dims(cells: int, cell: dict) -> dict:
+    """Outside size of the battery in the pod (m): blocks of pouch cells on edge."""
+    across = CELLS_PER_BLOCK // 2
+    return {"length_m": pack_length_m(cells, cell), "width_m": across * (CELL_MM[2] + 0.5) / 1000,
+            "height_m": 2 * CELL_MM[1] / 1000}
 
 
 def boom(d: Design) -> dict:
