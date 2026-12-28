@@ -2,7 +2,8 @@
 
 Date: 2026-12-28. Model: `quav/n002_weather.py`, on the N-002 of `2026-12-28-n002-concept.md`.
 Every figure is model output under a clear sky. Nothing has been built or measured. Weather
-figures marked "from memory" are general knowledge I did not check at a source in this pass.
+figures marked "from memory" are general knowledge I did not check at a source. On 28 December the
+rest were checked at NOAA and FAA pages and against 30 years of weather balloon soundings from Tucson.
 
 ## Answer
 
@@ -13,13 +14,14 @@ software the real weather protection, and they matter as much as anything on the
 - **How high it can stay:** about 8 km (26,000 ft) with a new battery on a clear midsummer day,
   about 3 km (10,000 ft) with an aged one, and under 1 km by 1 September with an aged one. These
   are optimistic, for the reasons below.
-- **Thunderstorms top out at 12 to 16 km** (from memory). At 12 km N-002 draws 264 W against the
+- **Thunderstorms top out at 12 to 18 km** (NOAA). At 12 km N-002 draws 264 W against the
   148 W it draws low down, and the day no longer pays the night back. The motor could carry it
   up there for a visit. It could not stay.
 - **It can sit above low cloud and fog**, which top out at 1 to 3 km, with a new battery in high
   summer. That is the one case where "go above it" works, and it needs an approval to exceed 400 ft.
 - **It cannot outrun a storm.** Its best running speed is 12 m/s (43 km/h). Storms travel at 20 to
-  55 km/h and their gust fronts faster (from memory). Into a 10 m/s headwind it makes 7 km/h.
+  55 km/h (from memory), and the wind they push out ahead usually blows at 10 to 20 m/s and can pass
+  30 m/s (FAA). Into a 10 m/s headwind it makes 7 km/h.
 - **Rough air is the danger, more than rain.** By a textbook estimate, a 15 m/s gust at cruise
   reaches the 4 g the wing is sized for. Storm up and down draughts exceed that several times over.
 - **So the plan is to avoid, in three steps:** do not launch into a bad forecast, move or come home
@@ -61,10 +63,15 @@ greatest height it can hold day after day is:
   in thin air at this low speed, or the cold: about -4 C at 3 km and -37 C at 8 km in a standard
   atmosphere, and lithium cells must not be charged below freezing. Battery heating is not in the
   weight or the energy budget.
-- **Ice.** In cloud above the freezing level, around 4.5 to 5 km in a south-west summer (from
-  memory), ice forms on the wing. N-002 has no protection and a wing that depends on a clean shape.
-- **Wind grows with height.** At 5 km the aircraft flies 12 m/s and the wind is commonly 15 to
-  25 m/s (from memory), so it would drift off station.
+- **Ice.** In cloud above the freezing level, ice forms on the wing. N-002 has no protection and a
+  wing that depends on a clean shape. Over Tucson the freezing level is 4.7 to 4.9 km above sea level
+  from June to September, but 3.3 to 3.7 km in March and April and below 2.7 km on one spring day in ten.
+- **Wind grows with height, most of all in spring.** Over Tucson the usual wind at 5.8 km is 17 m/s
+  in March and April and passes 30 m/s one day in ten, so the aircraft, flying 12 m/s there, would
+  drift off station. In July and August it is 6 m/s and passes 12 m/s one day in ten, so it could
+  hold. At 3 km the figures are 9 m/s (16 on the worst tenth) in spring and 4 to 5 m/s (8) in high summer.
+- **The standard atmosphere is too cold for a south-west summer.** The -4 C at 3 km above is the
+  textbook figure. The measured summer air there is above freezing up to about 4.8 km.
 - **A climb is affordable; staying is not.** Climbing to 3 km takes about 330 Wh, 11 % of the
   battery, and most of that comes back in the glide down. Climbing to 15 km takes about 1,660 Wh,
   over half the battery.
@@ -89,7 +96,7 @@ forecasting methods were "still evolving".
 |---|---|---|
 | Steady wind | Cannot hold position or get home | Holds against 15 m/s through a midsummer night; not 18 m/s |
 | Gusts and rough air | Overloads or stalls the wing | 4 g at about a 15 m/s gust at cruise; a 2 m/s up-gust is enough to stall it briefly at cruise speed |
-| Thunderstorm | Draughts of tens of m/s, hail, lightning, a gust front | No margin. Stay 20 miles (32 km) away, the standing advice to all pilots for severe storms |
+| Thunderstorm | Draughts of tens of m/s, hail, lightning, a gust front | No margin. Stay 20 miles (32 km) away, the FAA's advice to all pilots for severe storms. That is not enough for N-002: winds of 10 to 15 m/s can reach 50 miles (80 km) or more from a large storm |
 | Overcast | No recharge | About one overcast day (N-002 report) |
 | Rain | Roughens the airflow over the wing; water in the hatches | Not modelled. Assume none until tested |
 | Ice | Weight and a spoiled wing shape | None. Stay out of cloud above the freezing level |
@@ -134,7 +141,8 @@ On the battery alone, starting full, at low level:
 
 N-002's season at 32 N is 27 March to 15 September with an aged battery. The National Weather
 Service counts the south-west monsoon from 15 June to 30 September: afternoon and evening
-thunderstorms on many days in July and August. Spring there is the windy season (from memory). So
+thunderstorms on many days in July and August. Spring there is the windy season, which the Tucson
+balloon soundings confirm at every height. So
 about half of the flyable season on the south-west border has regular afternoon storms.
 
 I could not put a number on this. Counting the flyable days needs several years of hourly weather
@@ -202,7 +210,8 @@ final contents are not public. Plan for a person on call per aircraft until it s
 2. **How often the weather actually forces a retreat** at a real site. Not measured; see above.
 3. **Thin-air performance.** No loss counted for the wing and propeller, and no battery heating.
 4. **Climb figures.** Half the battery energy reaching height is the study's assumption.
-5. **Weather figures marked "from memory":** storm heights and speeds, freezing level, winds aloft.
+5. **Weather figures still marked "from memory":** how fast storms travel and the strength of desert
+   thermals. Storm heights, the freezing level, winds aloft and the monsoon dates are now from sources.
 6. **Rain** on this wing, the cells and the hatches. Unknown.
 
 ## Next steps, cheapest first
@@ -218,10 +227,15 @@ final contents are not public. Plan for a person on call per aircraft until it s
 
 - N-002 concept: 2026-12-28-n002-concept.md. Multi-day solar study: 2026-12-27-multi-day-solar.md
 - MetPASS, the weather-aware planner flown on AtlantikSolar (Oettershagen and others, ETH
-  Zurich; read from a stored copy, flight results from the abstract only): https://arxiv.org/abs/1711.10328
+  Zurich; the full paper read on 28 December, which gives 106 hours cut to 53 in the text and 52 in the abstract): https://arxiv.org/abs/1711.10328
 - Zephyr break-up, Australian Transport Safety Bureau summary of investigation AO-2019-056: https://www.atsb.gov.au/node/11984
+  (not reachable on 28 December; the quotes and the 5,200 and 8,700 ft heights match Australian Defence Magazine's report of it: https://www.australiandefence.com.au/events/awards/report-outlines-how-airbus-zephyr-uav-disintegrated-over-wa)
 - Part 108 status, AVweb, 24 December 2026: https://avweb.com/aviation-news/part-108-clears-white-house-review/
-- South-west monsoon season, National Weather Service Tucson (season dates from memory; page not opened): https://www.weather.gov/twc/Monsoon
+- South-west monsoon season, "officially runs from June 15th to September 30th", National Weather Service Flagstaff: https://www.weather.gov/fgz/MonsoonInfo
+- Thunderstorm height, "often reaching 40,000 to 60,000 feet (12 to 18 km)", NOAA JetStream: https://www.noaa.gov/jetstream/thunderstorms/life-cycle-of-thunderstorm
+- The 20 mile rule and gust fronts, FAA Advisory Circular 00-24C, Thunderstorms: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC%2000-24C.pdf
+- Outflow winds of 20 to 40 knots, over 60 at times, and 20 to 30 knots 50 miles or more from large storms, FAA Glider Flying Handbook, chapter 9: https://www.faa.gov/regulations_policies/handbooks_manuals/aviation/glider_handbook/gfh_chapter_9.pdf
+- Winds aloft and freezing level: Tucson balloon soundings, 1996 to 2026, NOAA Integrated Global Radiosonde Archive, station USM00072274, worked out with `tools/sounding_stats.py`: https://www.ncei.noaa.gov/data/integrated-global-radiosonde-archive/access/data-por/USM00072274-data.txt.zip
 
 ## Rebuild
 
