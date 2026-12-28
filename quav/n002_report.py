@@ -17,8 +17,8 @@ SPEEDS_MS = (9.0, 12.0, 15.0, 18.0)
 LATE_SUMMER = 244                # 1 September
 SOURCES = [
     ("Amprius product portfolio, Q4 2026: SiCore SA504 pouch cell, 11.05 Ah, 37.57 Wh, 97.3 g, "
-     "390 Wh/kg, 500 cycles at 1C to 80 % (read through a text extraction of the PDF, not checked "
-     "against the page)", "https://amprius.com/documents/Amprius_Product_Catalog.pdf"),
+     "390 Wh/kg, 500 cycles at 1C to 80 % (data sheet AMP-TDS-SA504-R1 on pages 26 and 27, read on the"
+     " page itself, 28 December 2026)", "https://amprius.com/documents/Amprius_Product_Catalog.pdf"),
     ("Multi-day solar study, which this design starts from", "2026-12-27-multi-day-solar.md"),
     ("N-001 concept, for the camera, cells, motor reference and launch", "2026-12-27-n001-concept.md"),
 ]
@@ -520,9 +520,12 @@ Structure and fittings are {c.group_kg['Structure'] / c.mass_kg:.0%} of the weig
   N-002 takes out {night_depth:.0%} each midsummer night over about {mid.night_h:.0f} hours. A season of
   {new[2]} nights is {new[2]} cycles, so the "aged" figures in this report may arrive in the third season
   or sooner. Slow, partial cycles usually last longer, but I found no data for this cell used this way.
-- **Not checked:** whether this cell needs to be held under pressure (some in the same catalogue do),
-  its price, and charging in the cold. Lithium cells must not be charged below freezing, and the
-  first sun of the day arrives after the coldest hour.
+- **It does not need to be held under pressure.** The data sheet asks for none, and its cycle chart
+  shows nearly the same life with and without. The cells in the same catalogue that need it say so.
+- **Cold:** the data sheet allows charging from 0 to 45 C and discharge from -20 to 60 C. The first
+  sun of the day arrives after the coldest hour, so a dawn below freezing needs a heater or a late start
+  to charging. Neither is in the weight or the energy budget.
+- **Not checked:** its price.
 
 ## Propeller and motor
 
@@ -596,7 +599,8 @@ it has to be brought home ahead of weather, at {a.cruise_ms:.0f} m/s.
    of twisting or flutter.
 2. **15 % on propulsion power for real air**, from one aircraft's one flight.
 3. **Battery life** under nightly slow cycling, and the {M.PACK_OVERHEAD:.0%} pack overhead.
-4. **Cell figures read from a text extraction of the maker's catalogue**, not from the page itself.
+4. **Cell capacity is the maker's typical figure**, 37.57 Wh. The data sheet's minimum is 36.72 Wh,
+   2 % less. The figures were read on the data sheet page itself on 28 December 2026 and match.
 5. **Solar: {M.SOLAR_EFFICIENCY:.0%} of sunlight to the battery** on a level wing, and cells that survive on a
    flexing wing. The raised outer panels and banking are not counted.
 6. **Camera power:** 15 W average is published; 6 W for the link and 10 W of avionics are assumed.

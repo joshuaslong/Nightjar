@@ -399,14 +399,15 @@ standard 125 mm cells with no cut cells.
 **Cells.** Silicon cells of the SunPower type (23.7 % as a finished module, 0.59 kg per m2,
 AtlantikSolar's measured figures) are the sensible first choice. Thin-film gallium arsenide
 is lighter and about a fifth more efficient, and shrinks the aircraft 15 to 25 %, at
-something like twenty times the price. The efficiency and weight I used for it are
-assumed from makers' claims and were not checked.
+something like twenty times the price. The efficiency and weight I used for it
+match what MicroLink Devices publishes for its solar sheets (over 30 %, 250 W per m2 at more than
+700 W/kg, so about 0.36 kg per m2). The price is unverified.
 
 **Battery.** This is the choice that decides the project. Ordinary lithium-ion cells in a
 pack give about 250 Wh/kg, which AtlantikSolar already flew in 2015. Silicon-anode cells
 are sold at 435 Wh/kg (the figure quoted for Zephyr's Amprius cells); I assumed 350 Wh/kg
-once built into a pack, and I assumed they last fewer cycles. Neither assumption was
-checked against a maker's data sheet. An aircraft that cycles its battery every night
+once built into a pack, and I assumed they last fewer cycles. The maker's Q4 2026
+catalogue lists a 390 Wh/kg cell at 500 cycles and a 445 Wh/kg cell at 300, so both roughly hold. An aircraft that cycles its battery every night
 ages it faster than almost any other use.
 
 ## Trading height for time
@@ -487,11 +488,10 @@ assumes sea-level air; from a field at 1,500 m the aircraft needs about 8 % more
   aircraft for every hour of a three-day flight, in shifts.
 - **The 400 ft ceiling rules out trading height for time** without a specific approval.
 - **Part 108, the new rule for routine flight out of sight, is still not published** as of
-  24 December 2026 according to the trackers I read. They disagree on whether White House
-  review has finished. As proposed it keeps the 400 ft ceiling and requires an accepted
-  airworthiness standard. One tracker gives a 25 ft span limit in the proposal; the
-  comfortable aircraft's wing is {span_ft:.0f} ft. I did not check that at the source, and
-  the final rule may differ.
+  28 December 2026: the Federal Register lists no final rule. White House review finished on
+  22 December. As proposed in August 2025 (section 108.805) it limits wingspan to 25 ft, weight to
+  1,320 lb and speed to 87 knots, and keeps the 400 ft ceiling. The comfortable aircraft's wing is
+  {span_ft:.0f} ft, so it would not qualify for routine flight out of sight unless the final rule differs.
 - **The realistic place for a first multi-day flight is an FAA test site** such as
   Pendleton, where the K1000ULE flew its 75 hours.
 - Thermal cameras are generally export-controlled; not checked here.
@@ -590,6 +590,12 @@ more than about 1 kg. Neither closes at a size under 55 lb.
 - Zephyr: https://www.wikiwand.com/en/articles/Airbus_Zephyr
 - Skydweller: https://www.usff.navy.mil/Press-Room/News-Stories/Article/4354688/navy-demonstrates-multi-day-solar-uas-flight/
   and https://electrek.co/2025/08/14/massive-skydweller-solar-drone-flies-for-days-on-end-without-recharging/
+- Amprius cells: "over 435 Wh/kg" in https://amprius.com/corporate-announcements/amprius-silicon-nanowire-lithium-ion-batteries-power-airbus-zephyr-s-haps-solar-aircraft
+  and the Q4 2026 catalogue, https://amprius.com/documents/Amprius_Product_Catalog.pdf
+- Gallium arsenide solar sheets, MicroLink Devices: https://mldevices.com/photovoltaics-2/
+- Part 108 as proposed, Federal Register, 7 August 2025, section 108.805:
+  https://www.federalregister.gov/documents/2025/08/07/2025-14992/normalizing-unmanned-aircraft-systems-beyond-visual-line-of-sight-operations
+- Part 108 review finished, AVweb, 24 December 2026: https://avweb.com/aviation-news/part-108-clears-white-house-review/
 - Part 108 status (secondary trackers, read 27 December 2026):
   https://dronebundle.com/blog/part-108 , https://thedronegeek.com/2026/12/23/faa-part-108-bvlos-rule-update/
   and https://www.flyusi.org/guides/get-108-ready
