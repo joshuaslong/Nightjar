@@ -237,117 +237,6 @@ def plot_days(c: M.Concept, path: pathlib.Path) -> None:
     plt.close(fig)
 
 
-def plot_three_view(c: M.Concept, path: pathlib.Path) -> None:
-    """Top, front and side outlines drawn from the model's own dimensions. Not a 3D model."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import Circle, Ellipse, Polygon, Rectangle
-    d, b, sol = c.design, c.balance, c.solar
-    half, chord, length = d.span_m / 2, d.mean_chord_m, d.fuselage_len_m
-    le, panel = b["wing_le_m"], sol["panel_m"]
-    tail = tail_panel_dims(d)
-    t_len, t_root, t_tip = tail["length_mm"] / 1000, tail["root_mm"] / 1000, tail["tip_mm"] / 1000
-    dih = math.radians(tail["dihedral_deg"])
-    tail_le = b["wing_qc_m"] + d.tail_arm_m - 0.25 * t_root
-    ink, cell_c, light = "#22303c", "#1b6ca8", "#8a9aa8"
-    fig = plt.figure(figsize=(11.0, 9.0))
-    top = fig.add_axes([0.04, 0.42, 0.92, 0.55])
-    front = fig.add_axes([0.04, 0.22, 0.92, 0.18])
-    side = fig.add_axes([0.04, 0.02, 0.92, 0.18])
-
-    # top view: span across the page, nose up
-    xs = [length * i / 200 for i in range(201)]
-    w = [fuselage_radius(x, length, M.POD_WIDTH_M / 2, d.pod_end_frac, d.boom_start_frac) for x in xs]
-    top.add_patch(Polygon([(wi, -x) for x, wi in zip(xs, w)] + [(-wi, -x) for x, wi in zip(xs[::-1], w[::-1])],
-                          closed=True, facecolor="#e9edf0", edgecolor=ink, linewidth=1.0))
-    top.add_patch(Rectangle((-half, -le - chord), 2 * half, chord, facecolor="#f6f7f8", edgecolor=ink, linewidth=1.0))
-    for y, whole, strips in sol["columns"]:
-        for sign in (1, -1):
-            x0 = y if sign > 0 else -y - N.CELL_SPAN_M
-            z = le + N.CELL_FRONT_FRAC * chord
-            for k in range(whole):
-                top.add_patch(Rectangle((x0, -z - N.CELL_SPAN_M), N.CELL_SPAN_M, N.CELL_SPAN_M,
-                                        facecolor=cell_c, edgecolor="white", linewidth=0.2))
-                z += N.CELL_SPAN_M + N.CELL_GAP_M
-            for k in range(strips):
-                top.add_patch(Rectangle((x0, -z - N.CELL_STRIP_M), N.CELL_SPAN_M, N.CELL_STRIP_M,
-                                        facecolor="#4f93c4", edgecolor="white", linewidth=0.2))
-                z += N.CELL_STRIP_M + N.CELL_GAP_M
-    for k in (0.5, 1.5):
-        for sign in (1, -1):
-            top.plot([sign * k * panel] * 2, [-le, -le - chord], color=ink, linewidth=0.8)
-    hinge = le + N.HINGE_FRAC * chord
-    for sign in (1, -1):
-        top.plot([sign * sol["aileron_from_m"], sign * (half - 0.02)], [-hinge, -hinge], color=ink, linewidth=0.8)
-        top.plot([sign * sol["aileron_from_m"]] * 2, [-hinge, -le - chord], color=ink, linewidth=0.8)
-        reach = t_len * math.cos(dih)
-        top.add_patch(Polygon([(0, -tail_le), (sign * reach, -tail_le - 0.25 * (t_root - t_tip)),
-                               (sign * reach, -tail_le - 0.25 * (t_root - t_tip) - t_tip), (0, -tail_le - t_root)],
-                              closed=True, facecolor="#f6f7f8", edgecolor=ink, linewidth=1.0))
-    top.plot([-M.PROP_DIA_M / 2, M.PROP_DIA_M / 2], [-0.02, -0.02], color=light, linewidth=1.0)
-    top.annotate("", (-half, 0.22), (half, 0.22), arrowprops={"arrowstyle": "<->", "color": ink, "linewidth": 0.7})
-    top.text(0, 0.27, f"span {d.span_m:.2f} m ({d.span_m * 3.28084:.1f} ft)", ha="center", fontsize=9, color=ink)
-    top.annotate("", (half + 0.18, -le), (half + 0.18, -le - chord),
-                 arrowprops={"arrowstyle": "<->", "color": ink, "linewidth": 0.7})
-    top.text(half + 0.24, -le - chord / 2, f"chord\n{chord * 1000:.0f} mm", va="center", fontsize=8, color=ink)
-    top.annotate("", (-half - 0.18, 0), (-half - 0.18, -length),
-                 arrowprops={"arrowstyle": "<->", "color": ink, "linewidth": 0.7})
-    top.text(-half - 0.24, -length / 2, f"length {length:.2f} m", va="center", ha="right", fontsize=8, color=ink,
-             rotation=90)
-    fig.text(0.04, 0.945, f"Five wing panels of {panel:.2f} m. {sol['whole']} whole cells and {sol['strips']} cut strips, "
-             f"{sol['coverage']:.0%} of the wing. Ailerons on the outer {half - sol['aileron_from_m']:.2f} m of each side.",
-             fontsize=8.5, color=ink)
-    top.set_xlim(-half - 0.6, half + 0.75)
-    top.set_ylim(-length - 0.1, 0.42)
-
-    # front view
-    up = math.radians(N.TIP_DIHEDRAL_DEG)
-    zw = 0.6 * M.POD_DEPTH_M / 2
-    y1 = 1.5 * panel
-    for sign in (1, -1):
-        front.plot([0, sign * y1], [zw, zw], color=ink, linewidth=2.0)
-        front.plot([sign * y1, sign * half], [zw, zw + (half - y1) * math.tan(up)], color=ink, linewidth=2.0)
-        front.plot([0, sign * t_len * math.cos(dih)], [0, t_len * math.sin(dih)], color=ink, linewidth=1.4)
-    front.add_patch(Ellipse((0, 0), M.POD_WIDTH_M, M.POD_DEPTH_M, facecolor="#e9edf0", edgecolor=ink, linewidth=1.0))
-    front.add_patch(Circle((0, 0), M.PROP_DIA_M / 2, facecolor="none", edgecolor=light, linewidth=0.8, linestyle="--"))
-    front.add_patch(Circle((0, -M.POD_DEPTH_M / 2 - 0.02), N.CAMERA_WIDTH_M / 2, facecolor=ink, edgecolor=ink))
-    front.text(half, zw + (half - y1) * math.tan(up) + 0.08, f"outer panels raised {N.TIP_DIHEDRAL_DEG:.0f} degrees",
-               ha="right", fontsize=8, color=ink)
-    front.set_xlim(-half - 0.6, half + 0.75)
-    front.set_ylim(-0.55, 1.0)
-
-    # side view, nose to the left
-    r = [fuselage_radius(x, length, M.POD_DEPTH_M / 2, d.pod_end_frac, d.boom_start_frac) for x in xs]
-    side.add_patch(Polygon(list(zip(xs, r)) + [(x, -ri) for x, ri in zip(xs[::-1], r[::-1])], closed=True,
-                           facecolor="#e9edf0", edgecolor=ink, linewidth=1.0))
-    upper, lower = section_points(d.wing_section)
-    side.add_patch(Polygon([(le + x * chord, zw + z * chord) for x, z in upper]
-                           + [(le + x * chord, zw + z * chord) for x, z in lower[::-1]], closed=True,
-                           facecolor="#f6f7f8", edgecolor=ink, linewidth=1.0))
-    rise = t_len * math.sin(dih)
-    side.add_patch(Polygon([(tail_le, 0), (tail_le + 0.25 * (t_root - t_tip), rise),
-                            (tail_le + 0.25 * (t_root - t_tip) + t_tip, rise), (tail_le + t_root, 0)], closed=True,
-                           facecolor="#f6f7f8", edgecolor=ink, linewidth=1.0))
-    side.add_patch(Circle((b["camera_x_m"], -M.POD_DEPTH_M / 2 - 0.02), N.CAMERA_WIDTH_M / 2, facecolor=ink))
-    front_b, back_b = b["battery_span_m"]
-    side.add_patch(Rectangle((front_b, -0.07), back_b - front_b, 0.10, facecolor="#c8553d", edgecolor="none", alpha=0.8))
-    side.plot([0.02, 0.02], [-M.PROP_DIA_M / 2, M.PROP_DIA_M / 2], color=light, linewidth=1.0)
-    side.plot([b["cg_x_m"]], [zw + 0.12], marker="v", color=ink, markersize=5)
-    side.text(b["cg_x_m"], zw + 0.17, "balance point", ha="center", fontsize=8, color=ink)
-    side.text(b["camera_x_m"], -0.30, "camera", ha="center", fontsize=8, color=ink)
-    side.text(0.5 * (front_b + back_b), -0.30, "battery", ha="left", fontsize=8, color="#c8553d")
-    side.set_xlim(-0.6, 2 * half + 0.75)
-    side.set_ylim(-0.55, 1.0)
-    for ax in (top, front, side):
-        ax.set_aspect("equal")
-        ax.axis("off")
-    fig.text(0.04, 0.975, f"N-002 concept: {c.mass_kg:.1f} kg ({c.mass_kg * M.LB:.0f} lb), outlines from the model's "
-             "dimensions, not a 3D model", fontsize=10, color=ink)
-    fig.savefig(path, dpi=150, facecolor="#ffffff")
-    plt.close(fig)
-
-
 # --- Report -------------------------------------------------------------------------------------
 def report(c: M.Concept | None = None) -> str:
     c = c or M.concept()
@@ -366,6 +255,7 @@ def report(c: M.Concept | None = None) -> str:
     pack_wh_kg = a.battery_wh / c.group_kg["Battery"]
     parallel = c.cells // M.SERIES
     volts = M.CELL_WH / 11.05
+    pack = M.pack_dims(c.cells, c.cell)
     peak_w = sol["area_m2"] * M.SOLAR_EFFICIENCY * 1000.0
     moulded = M.variant(c, build="moulded")
     piece = max(M.transport(c), key=lambda p: p[1])
@@ -413,7 +303,10 @@ year. The study promised {s_new[2]} and {s_aged[2]}.** The weight held. The ener
 "Stays up" means a clear sky every day, with a tenth of the battery left at dawn, and 15 % added to
 propulsion power for real air. "Aged" is a battery at 80 % of its capacity and cells at 95 %.
 
-![Outline drawing](n002_three_view.png)
+![Three-view drawing](n002_three_view.svg)
+
+The drawing is taken from the 3D model, `n002.step` (written by the command at the end; it is not stored
+in the repository). `python -m quav.n002_viewer` writes the same model as a page that turns in a browser.
 
 ## Why the season shrank
 
@@ -513,7 +406,8 @@ Structure and fittings are {c.group_kg['Structure'] / c.mass_kg:.0%} of the weig
 - **Pack:** {M.SERIES} in series and {parallel} in parallel, {c.cells} cells, {a.battery_wh:.0f} Wh,
   {c.group_kg['Battery']:.2f} kg with an assumed {M.PACK_OVERHEAD:.0%} for tabs, frames, balance board and case:
   {pack_wh_kg:.0f} Wh/kg. About {M.SERIES * volts:.0f} V nominal.
-- **Shape:** cells on edge in blocks of {M.CELLS_PER_BLOCK}, {b['pack_length_m'] * 1000:.0f} mm long in the pod.
+- **Shape:** cells on edge, two high and thirteen across, in blocks of {M.CELLS_PER_BLOCK}. The pack is
+  {pack['length_m'] * 1000:.0f} mm long, {pack['width_m'] * 1000:.0f} mm wide and {pack['height_m'] * 1000:.0f} mm high, and sits in the pod behind the camera.
 - **Load:** {a.load_w * 1.0 / (M.SERIES * volts):.0f} A in cruise, which empties the pack in about
   {a.battery_wh / a.load_w:.0f} hours. Very gentle for these cells.
 - **Life is the open question.** The maker gives {M.CELL_CYCLES} cycles to 80 % at a full discharge every hour.
@@ -615,7 +509,7 @@ it has to be brought home ahead of weather, at {a.cruise_ms:.0f} m/s.
 
 ## Not done in this pass
 
-A 3D model and STEP file, the wiring of the cells into strings, a structure check of the body and
+The wiring of the cells into strings, a structure check of the body and
 tail from their parts (their weights are area rules carried from N-001), and the US rules, which the
 study covers and which have not changed.
 
@@ -625,15 +519,20 @@ study covers and which have not changed.
 
 ## Rebuild
 
-`python -m quav.n002_report out/n002` writes this report, `n002_three_view.png` and `n002_days.png`.
+`python -m quav.n002_report out/n002` writes this report, `n002_three_view.svg`, `n002_days.png` and `n002.step`.
+`python -m quav.n002_viewer out/n002_viewer --inline` writes the 3D view as one web page.
 """
 
 
-def write(outdir: str = "out/n002") -> pathlib.Path:
+def write(outdir: str = "out/n002", cad: bool = True) -> pathlib.Path:
     out = pathlib.Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     c = M.concept()
-    plot_three_view(c, out / "n002_three_view.png")
+    if cad:
+        from . import n002_cad
+        asm = n002_cad.build(c)
+        asm.export(str(out / "n002.step"))
+        n002_cad.three_view(asm, c, str(out / "n002_three_view.svg"))
     plot_days(c, out / "n002_days.png")
     path = out / "n002_report.md"
     path.write_text(report(c))
